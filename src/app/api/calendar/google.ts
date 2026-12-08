@@ -16,7 +16,8 @@ export function calendarId() {
 }
 
 export async function showroomCalendar(id = calendarId()) {
-  const config = process.env.GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON;
+  const config = process.env.GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON ||
+    process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON;
   if (!id || !config) throw new Error("The showroom Google Calendar connection needs to be configured.");
 
   const account = JSON.parse(config);
