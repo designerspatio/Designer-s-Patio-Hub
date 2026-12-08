@@ -1,0 +1,260 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { shiftDate, SHOWROOM_TIME_ZONE } from "./calendarDates";
+import styles from "./CalendarPanel.module.css";
+
+type Event = {
+  id: string; summary: string;
+  start: { date?: string; dateTime?: string }; end: { date?: string; dateTime?: string };
+};
+type Blackout = { id: string; label: string; start_date: string; end_date: string };
+type TimeOff = {
+  id: string; employee_id: string; start_date: string; end_date: string;
+  reason: string; use_pto: boolean; status: string; charged_days: number;
+};
+type CalendarData = {
+  manager: boolean; events: Event[]; warning: string; blackouts: Blackout[]; requests: TimeOff[];
+  employees: { id: string; display_name: string; active: boolean }[];
+  allowances: { employee_id: string; days: number }[];
+};
+
+const dayFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+const dateTimeFormat = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium", timeStyle: "short", timeZone: SHOWROOM_TIME_ZONE,
+});
+const monthFormat = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+const statusLabels = { approving: "Approval syncing", reversing: "Reversal syncing" };
+
+function dateLabel(date: string) {
+  return dayFormat.format(new Date(date + "T00:00:00Z"));
+}
+
+function dateRange(start: string, end: string) {
+  return start === end ? dateLabel(start) : dateLabel(start) + " – " + dateLabel(end);
+}
+
+function eventRange(event: Event) {
+  if (event.start.date && event.end.date) return dateRange(event.start.date, shiftDate(event.end.date, -1));
+  if (event.start.dateTime && event.end.dateTime) {
+    return dateTimeFormat.formatRange(new Date(event.start.dateTime), new Date(event.end.dateTime));
+  }
+  return "";
+}
+
+function shiftMonth(month: string, amount: number) {
+  const date = new Date(month + "T00:00:00Z");
+  date.setUTCMonth(date.getUTCMonth() + amount);
+  return date.toISOString().slice(0, 10);
+}
+
+function DateInputs({ defaultDate }: { defaultDate: string }) {
+  return <>
+    <label>Start date <input name="start_date" type="date" defaultValue={defaultDate} required /></label>
+    <label>End date <input name="end_date" type="date" defaultValue={defaultDate} required /></label>
+  </>;
+}
+
+export default function CalendarPanel({ token, userId }: { token: string; userId: string }) {
+  const [today] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: SHOWROOM_TIME_ZONE }).format(new Date()));
+  const [month, setMonth] = useState(today.slice(0, 7) + "-01");
+  const [data, setData] = useState<CalendarData>();
+  const [loadedMonth, setLoadedMonth] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [conflict, setConflict] = useState<{ id: string; key: string; events: Event[] }>();
+  const [employee, setEmployee] = useState(userId);
+  const end = shiftDate(shiftMonth(month, 1), -1);
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    const response = await fetch("/api/calendar?start=" + month + "&end=" + end, {
+      headers: { Authorization: "Bearer " + token }, signal,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    if (!signal?.aborted) {
+      setData(result);
+      setLoadedMonth(month);
+    }
+  }, [month, end, token]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setError("");
+    void load(controller.signal).catch(error => {
+      if (!controller.signal.aborted) setError(error.message);
+    });
+    return () => controller.abort();
+  }, [load]);
+
+  async function act(action: string, fields: Record<string, unknown>, form?: HTMLFormElement) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setConflict(undefined);
+    try {
+      const response = await fetch("/api/calendar", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...fields }),
+      });
+      const result = await response.json();
+      if (result.conflicts) {
+        setConflict({ id: String(fields.id), key: result.conflict_key, events: result.conflicts });
+        return;
+      }
+      if (!response.ok) throw new Error(result.error);
+      form?.reset();
+      setNotice(result.warning || (action === "submit" ? "Time-off request submitted." : "Calendar changes saved."));
+      await load();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not save your changes.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>, action: string) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = Object.fromEntries(new FormData(form));
+    void act(action, {
+      ...values,
+      ...(action === "submit" && { use_pto: values.use_pto === "yes" }),
+      ...(action === "allowance" && { days: Number(values.days) }),
+    }, form);
+  }
+
+  function remaining(id: string) {
+    const total = data?.allowances.find(allowance => allowance.employee_id === id)?.days ?? 0;
+    const used = data?.requests.filter(request => request.employee_id === id &&
+      ["approved", "approving", "reversing"].includes(request.status))
+      .reduce((sum, request) => sum + request.charged_days, 0) ?? 0;
+    return total - used;
+  }
+
+  return <div className={styles.panel}>
+    {error && <p role="alert" className={styles.alert}>{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {!data ? (!error && <p>Loading showroom calendar…</p>) : <>
+      <section className={styles.card} aria-labelledby="showroom-calendar">
+        <div className={styles.heading}>
+          <h2 id="showroom-calendar">Showroom calendar</h2>
+          <div className={styles.actions}>
+            <button type="button" disabled={busy} onClick={() => setMonth(shiftMonth(month, -1))}>Previous month</button>
+            <strong>{monthFormat.format(new Date(month + "T00:00:00Z"))}</strong>
+            <button type="button" disabled={busy} onClick={() => setMonth(shiftMonth(month, 1))}>Next month</button>
+          </div>
+        </div>
+        {loadedMonth !== month ? <p role="status">{error ? "Events could not be loaded." : "Loading events…"}</p> :
+          data.warning ? <p role="status">{data.warning}</p> :
+          data.events.length ? <ul className={styles.entries}>{data.events.map(event =>
+            <li key={event.id}><strong>{event.summary}</strong> <span>{eventRange(event)}</span></li>
+          )}</ul> : <p>No showroom events this month.</p>}
+        <ul className={styles.entries}>{data.blackouts.filter(day => day.start_date <= end && day.end_date >= month).map(day =>
+          <li key={day.id}><strong>Blackout · {day.label}</strong> <span>{dateRange(day.start_date, day.end_date)}</span></li>
+        )}</ul>
+      </section>
+
+      <section className={styles.card}>
+        <div className={styles.heading}>
+          <h2>Request time off</h2>
+          <strong>{remaining(userId)} PTO days remaining</strong>
+        </div>
+        <form onSubmit={event => submit(event, "submit")}>
+          <fieldset disabled={busy} className={styles.fields}>
+            <DateInputs defaultDate={today} />
+            <label>Use PTO?
+              <select name="use_pto" required defaultValue="">
+                <option value="" disabled>Choose an option</option>
+                <option value="yes">Yes, use PTO</option>
+                <option value="no">No, time off without PTO</option>
+              </select>
+            </label>
+            <label className={styles.full}>Reason <textarea name="reason" maxLength={1000} required /></label>
+            <p className={styles.full}>PTO is counted in whole weekdays. Only you and Geneva can see the reason.</p>
+            <button type="submit">Submit request</button>
+          </fieldset>
+        </form>
+      </section>
+
+      {data.manager && <section className={styles.card}>
+        <h2>Manage PTO and blackout dates</h2>
+        <form onSubmit={event => submit(event, "allowance")}>
+          <fieldset disabled={busy} className={styles.fields}>
+            <label>Employee
+              <select name="employee_id" value={employee} onChange={event => setEmployee(event.target.value)} required>
+                {data.employees.filter(person => person.active).map(person =>
+                  <option key={person.id} value={person.id}>{person.display_name}</option>
+                )}
+              </select>
+            </label>
+            <label>Total PTO days
+              <input key={employee + ":" + data.allowances.find(row => row.employee_id === employee)?.days}
+                type="number" name="days" min={0} max={365} step={1} required
+                defaultValue={data.allowances.find(row => row.employee_id === employee)?.days ?? 0} />
+            </label>
+            <span>{remaining(employee)} days remaining</span>
+            <button type="submit">Save PTO allowance</button>
+          </fieldset>
+        </form>
+        <form onSubmit={event => submit(event, "blackout_add")}>
+          <fieldset disabled={busy} className={styles.fields}>
+            <DateInputs defaultDate={today} />
+            <label>Blackout label <input name="label" maxLength={120} required /></label>
+            <button type="submit">Add blackout</button>
+          </fieldset>
+        </form>
+        <ul className={styles.entries}>{data.blackouts.map(day =>
+          <li key={day.id}>
+            <span>{day.label} · {dateRange(day.start_date, day.end_date)}</span>
+            <button disabled={busy} onClick={() => void act("blackout_remove", { id: day.id })}>Remove blackout</button>
+          </li>
+        )}</ul>
+      </section>}
+
+      <section className={styles.card}>
+        <h2>{data.manager ? "Time-off requests" : "My time-off requests"}</h2>
+        {!data.requests.length && <p>No requests yet.</p>}
+        <ul className={styles.entries}>
+          {data.requests.map(item => <li key={item.id} className={styles.request}>
+            <strong>{data.manager && (data.employees.find(person => person.id === item.employee_id)?.display_name || "Employee") + " · "}
+              {dateRange(item.start_date, item.end_date)}</strong>
+            <div className={styles.details}>
+              <span className={styles.status}>{statusLabels[item.status] || item.status}</span>
+              <span>{item.use_pto ? (item.charged_days ? item.charged_days + " PTO days" : "Using PTO") : "Without PTO"}</span>
+            </div>
+            <p className={styles.reason}>{item.reason}</p>
+            <div className={styles.actions}>
+              {item.status === "pending" && item.employee_id === userId &&
+                <button disabled={busy} onClick={() => void act("withdraw", { id: item.id })}>Withdraw</button>}
+              {item.status === "pending" && data.manager && <>
+                <button disabled={busy} onClick={() => void act("approve", { id: item.id })}>Review and approve</button>
+                <button disabled={busy} onClick={() => void act("decline", { id: item.id })}>Decline</button>
+              </>}
+              {item.status === "approved" && data.manager &&
+                <button disabled={busy} onClick={() => {
+                  if (window.confirm("Reverse this approval, remove the calendar event, and restore any PTO used?")) {
+                    void act("reverse", { id: item.id });
+                  }
+                }}>Reverse approval</button>}
+              {["approving", "reversing"].includes(item.status) && data.manager &&
+                <button disabled={busy} onClick={() => void act("retry", { id: item.id })}>Retry calendar sync</button>}
+            </div>
+            {conflict?.id === item.id && <div className={styles.alert} role="alert">
+              <strong>Calendar conflict. Review these events before approving.</strong>
+              <ul>{conflict.events.map(event =>
+                <li key={event.id}>{event.summary} · {eventRange(event)}</li>
+              )}</ul>
+              <div className={styles.actions}>
+                <button disabled={busy} onClick={() => void act("approve", { id: item.id, conflict_key: conflict.key })}>Approve anyway</button>
+                <button disabled={busy} onClick={() => setConflict(undefined)}>Back</button>
+              </div>
+            </div>}
+          </li>)}
+        </ul>
+      </section>
+    </>}
+  </div>;
+}
