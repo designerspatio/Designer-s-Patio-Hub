@@ -25,6 +25,7 @@ import SalesDashboard from "./SalesDashboard";
 import FinanceDashboard from "./FinanceDashboard";
 import OwnerDashboard from "./OwnerDashboard";
 import TimeClockPanel from "./TimeClockPanel";
+import CalendarPanel from "./CalendarPanel";
 import WarrantyDashboard from "./WarrantyDashboard";
 import { poShippingForm, poCostDrafts, poCostUpdates, effectivePoCost } from "./purchaseOrderDetails";
 import { partitionPurchaseOrders, purchaseOrderInHistory, type PurchaseOrderSection } from "./purchaseOrderHistory";
@@ -51,7 +52,7 @@ import {
   type ReactNode,
 } from "react";
 
-type View = "claims" | "dashboard" | "stock_orders" | "clients" | "scan" | "manufacturers" | "quotes" | "sales" | "purchase_orders" | "inventory" | "daily_cash" | "accounting" | "catalogs" | "price_lists" | "ai_finder" | "acknowledgements" | "reports" | "team" | "settings";
+type View = "calendar" | "claims" | "dashboard" | "stock_orders" | "clients" | "scan" | "manufacturers" | "quotes" | "sales" | "purchase_orders" | "inventory" | "daily_cash" | "accounting" | "catalogs" | "price_lists" | "ai_finder" | "acknowledgements" | "reports" | "team" | "settings";
 type ClientMode = "view" | "edit" | "new";
 type ManufacturerMode = "view" | "edit" | "new";
 
@@ -18804,6 +18805,16 @@ export default function Home() {
                 <span>⌂</span>
                  {dashboardMode === "owner" ? "Owner Dashboard" : "Dashboard"}
               </button>
+              <button
+                className={`nav-button ${view === "calendar" ? "active" : ""}`}
+                onClick={() => {
+                  setView("calendar");
+                  setMessage("");
+                }}
+              >
+                <span>▦</span>
+                Calendar
+              </button>
             </div>
 
             <div className="nav-group">
@@ -19033,6 +19044,8 @@ export default function Home() {
               <div className="topbar-title">
                 {view === "dashboard"
                   ? dashboardMode === "owner" ? "Owner Dashboard" : "Dashboard"
+                  : view === "calendar"
+                  ? "Calendar"
                   : view === "clients"
                   ? "Clients"
                   : view === "scan"
@@ -19079,6 +19092,8 @@ export default function Home() {
             </button>
             </div>
           </header>
+
+          {view === "calendar" && <CalendarPanel token={session.access_token} userId={session.user.id} />}
 
           {(view === "dashboard" ? dashboardMode === "sales" : ["clients", "quotes", "sales"].includes(view)) && (
             <section className="record-scope-bar" aria-label="Record access">
