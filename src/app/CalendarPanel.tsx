@@ -67,7 +67,7 @@ function MonthCalendar({ month, end, today, events, blackouts }: {
       event,
       start: showroomDateFormat.format(start),
       end: showroomDateFormat.format(new Date(Math.max(start.valueOf(), end.valueOf() - 1))),
-      time: showroomTimeFormat.format(start),
+      time: showroomTimeFormat.format(start) + " – " + showroomTimeFormat.format(end),
     }];
   });
 
