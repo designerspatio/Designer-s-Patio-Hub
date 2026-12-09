@@ -106,6 +106,9 @@ export async function POST(request: Request) {
         !body.reason.trim() || body.reason.length > 1000) {
         throw new HttpError("Choose whether to use PTO and enter a reason of up to 1,000 characters.");
       }
+      if (body.use_pto && portion !== "full") {
+        throw new HttpError("Paid PTO is available for full days only. Half-day requests must be unpaid.");
+      }
       args.use_pto = body.use_pto;
       args.reason = body.reason;
     } else if (["blackout_add", "blackout_edit"].includes(action)) {

@@ -273,15 +273,15 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
                 )}
               </select>
             </label>
-            <label>Use PTO?
+            {portion === "full" ? <label>Use PTO?
               <select name="use_pto" required defaultValue="">
                 <option value="" disabled>Choose an option</option>
                 <option value="yes">Yes, use PTO</option>
                 <option value="no">No, time off without PTO</option>
               </select>
-            </label>
+            </label> : <span>Unpaid half day</span>}
             <label className={styles.full}>Reason <textarea name="reason" maxLength={1000} required /></label>
-            <p className={styles.full}>PTO is counted in full or half weekdays. Only you and Geneva can see the reason.</p>
+            <p className={styles.full}>Paid PTO is available for full weekdays only. Only you and Geneva can see the reason.</p>
             <button type="submit">Submit request</button>
           </fieldset>
         </form>
