@@ -10,7 +10,7 @@ const calendarAccess = {
   storage: "Calendar storage is not configured.",
   forbidden: "An active Hub account is required to view the calendar.",
 };
-const requestFields = "id,employee_id,start_date,end_date,use_pto,day_portion,reason,status,charged_days,created_at,decision_at";
+const requestFields = "id,employee_id,start_date,end_date,use_pto,day_portion,reason,status,charged_days,pending_date_edit,created_at,decision_at";
 
 export const maxDuration = 60;
 
@@ -81,16 +81,20 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => null);
     const action = body?.action;
     const args: Record<string, unknown> = {};
-    if (!["submit", "withdraw", "decline", "approve", "reverse", "retry", "allowance", "blackout_add", "blackout_remove"].includes(action)) {
+    if (!["submit", "withdraw", "decline", "approve", "reverse", "retry", "allowance", "blackout_add", "blackout_edit", "blackout_remove", "edit_dates"].includes(action)) {
       throw new HttpError("Invalid calendar action.");
     }
     if (!["submit", "withdraw"].includes(action) && user.id !== GENEVA) {
       throw new HttpError("Only Geneva can manage time off.", 403);
     }
-    if (["submit", "blackout_add"].includes(action)) {
+    if (["submit", "blackout_add", "blackout_edit", "edit_dates"].includes(action)) {
       const { start, end } = checkedRange(body.start_date, body.end_date);
       args.start_date = start;
       args.end_date = end;
+    }
+    if (!["submit", "blackout_add", "allowance"].includes(action)) {
+      if (typeof body.id !== "string" || !uuid.test(body.id)) throw new HttpError("Invalid calendar record.");
+      args.id = body.id;
     }
     if (action === "submit") {
       const portion = body.day_portion ?? "full";
@@ -104,7 +108,7 @@ export async function POST(request: Request) {
       }
       args.use_pto = body.use_pto;
       args.reason = body.reason;
-    } else if (action === "blackout_add") {
+    } else if (["blackout_add", "blackout_edit"].includes(action)) {
       if (typeof body.label !== "string" || !body.label.trim() || body.label.length > 120) {
         throw new HttpError("Enter a blackout label of up to 120 characters.");
       }
@@ -116,9 +120,6 @@ export async function POST(request: Request) {
       }
       args.employee_id = body.employee_id;
       args.days = body.days;
-    } else {
-      if (typeof body.id !== "string" || !uuid.test(body.id)) throw new HttpError("Invalid calendar record.");
-      args.id = body.id;
     }
 
     async function mutate(operation: string, values: Record<string, unknown>) {
@@ -129,20 +130,29 @@ export async function POST(request: Request) {
     }
 
     let connection: Awaited<ReturnType<typeof showroomCalendar>>;
-    if (action === "approve") {
-      const { data: item, error } = await admin.from("hub_time_off").select("start_date,end_date,status")
+    if (action === "approve" || action === "edit_dates") {
+      const { data: item, error } = await admin.from("hub_time_off").select("start_date,end_date,status,calendar_id,pending_date_edit")
         .eq("id", body.id).maybeSingle();
       if (error) throw new Error("Request lookup failed");
-      if (item?.status !== "pending") throw new HttpError("This request is no longer pending.", 409);
-      const id = calendarId();
+      const editing = action === "edit_dates";
+      if (item?.status !== (editing ? "approved" : "pending") || item.pending_date_edit) {
+        throw new HttpError("This request is unavailable for that change. Refresh and try again.", 409);
+      }
+      const id = editing ? item.calendar_id : calendarId();
+      const start = editing ? String(args.start_date) : item.start_date;
+      const end = editing ? String(args.end_date) : item.end_date;
+      args.original_start = item.start_date;
+      args.original_end = item.end_date;
       let conflicts: CalendarEvent[];
       try {
         connection = await showroomCalendar(id);
-        conflicts = await connection.events(item.start_date, shiftDate(item.end_date, 1));
+        conflicts = (await connection.events(start, shiftDate(end, 1))).filter(event =>
+          !editing || event.id !== "hubpto" + body.id.replace(/-/g, "")
+        );
       } catch {
-        throw new HttpError("Google Calendar could not be checked. Approval is on hold until the calendar is available.", 503);
+        throw new HttpError("Google Calendar could not be checked. This change is on hold until the calendar is available.", 503);
       }
-      const conflictKey = createHash("sha256").update(JSON.stringify([body.id, id,
+      const conflictKey = createHash("sha256").update(JSON.stringify([action, body.id, id, start, end,
         conflicts.map(event => JSON.stringify(visibleEvent(event))).sort(),
       ])).digest("hex");
       if (conflicts.length && body.conflict_key !== conflictKey) {
@@ -153,11 +163,13 @@ export async function POST(request: Request) {
     }
 
     const item = await mutate(action, args);
-    if (["approve", "reverse", "retry"].includes(action)) {
+    if (["approve", "reverse", "retry", "edit_dates"].includes(action)) {
       const sync = { id: item.id, sync_until: item.sync_until };
       try {
         const calendar = connection ?? await showroomCalendar(item.calendar_id);
-        if (item.status === "approving") {
+        if (item.pending_date_edit) {
+          await calendar.updateDates(item.id, item.pending_date_edit.start_date, item.pending_date_edit.end_date);
+        } else if (item.status === "approving") {
           const { data: employee, error } = await admin.from("profiles").select("display_name").eq("id", item.employee_id).single();
           if (error) throw new Error("Employee lookup failed");
           await calendar.add(item, employee.display_name || "Staff");

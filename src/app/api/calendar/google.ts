@@ -84,6 +84,13 @@ export async function showroomCalendar(id = calendarId()) {
       }
       throw new Error("Could not add approved time off to Google Calendar.");
     },
+    async updateDates(requestId: string, start: string, end: string) {
+      const eventId = "hubpto" + requestId.replace(/-/g, "");
+      const response = await call("/" + eventId, "PATCH", {
+        start: { date: start }, end: { date: shiftDate(end, 1) },
+      });
+      if (!response.ok) throw new Error("Could not update the time-off event in Google Calendar.");
+    },
     async remove(requestId: string) {
       const eventId = "hubpto" + requestId.replace(/-/g, "");
       const response = await call("/" + eventId, "DELETE");

@@ -12,7 +12,7 @@ type Event = {
 type Blackout = { id: string; label: string; start_date: string; end_date: string };
 type TimeOff = {
   id: string; employee_id: string; start_date: string; end_date: string;
-  created_at: string; reason: string; use_pto: boolean; day_portion: DayPortion; status: string; charged_days: number;
+  created_at: string; reason: string; use_pto: boolean; day_portion: DayPortion; status: string; charged_days: number; pending_date_edit?: { start_date: string; end_date: string; charged_days: number };
 };
 type RequestSort = "submitted" | "employee" | "time-off";
 type CalendarData = {
@@ -104,10 +104,10 @@ function MonthCalendar({ month, end, today, events, blackouts }: {
   </div>;
 }
 
-function DateInputs({ defaultDate, singleDay = false }: { defaultDate: string; singleDay?: boolean }) {
+function DateInputs({ defaultDate, endDate = defaultDate, singleDay = false }: { defaultDate: string; endDate?: string; singleDay?: boolean }) {
   return <>
     <label>{singleDay ? "Date" : "Start date"} <input name="start_date" type="date" defaultValue={defaultDate} required /></label>
-    {!singleDay && <label>End date <input name="end_date" type="date" defaultValue={defaultDate} required /></label>}
+    {!singleDay && <label>End date <input name="end_date" type="date" defaultValue={endDate} required /></label>}
   </>;
 }
 
@@ -119,7 +119,9 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [conflict, setConflict] = useState<{ id: string; key: string; events: Event[] }>();
+  const [conflict, setConflict] = useState<{ id: string; key: string; events: Event[]; action: string; fields: Record<string, unknown> }>();
+  const [editingBlackout, setEditingBlackout] = useState<string>();
+  const [editingRequest, setEditingRequest] = useState<string>();
   const [portion, setPortion] = useState<DayPortion>("full");
   const [requestSort, setRequestSort] = useState<RequestSort>("submitted");
   const [employee, setEmployee] = useState(userId);
@@ -159,11 +161,13 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
       });
       const result = await response.json();
       if (result.conflicts) {
-        setConflict({ id: String(fields.id), key: result.conflict_key, events: result.conflicts });
+        setConflict({ id: String(fields.id), key: result.conflict_key, events: result.conflicts, action, fields });
         return;
       }
       if (!response.ok) throw new Error(result.error);
       form?.reset();
+      if (action === "blackout_edit") setEditingBlackout(undefined);
+      if (action === "edit_dates") setEditingRequest(undefined);
       if (action === "submit") setPortion("full");
       setNotice(result.warning || (action === "submit" ? "Time-off request submitted." : "Calendar changes saved."));
       await load();
@@ -178,7 +182,7 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
     event.preventDefault();
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form));
-    if (action === "submit" && portion !== "full") values.end_date = values.start_date;
+    if ((action === "submit" || action === "edit_dates") && !values.end_date) values.end_date = values.start_date;
     void act(action, {
       ...values,
       ...(action === "submit" && { use_pto: values.use_pto === "yes" }),
@@ -190,7 +194,7 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
     const total = data?.allowances.find(allowance => allowance.employee_id === id)?.days ?? 0;
     const used = data?.requests.filter(request => request.employee_id === id &&
       ["approved", "approving", "reversing"].includes(request.status))
-      .reduce((sum, request) => sum + request.charged_days, 0) ?? 0;
+      .reduce((sum, request) => sum + Math.max(request.charged_days, request.pending_date_edit?.charged_days ?? 0), 0) ?? 0;
     return total - used;
   }
 
@@ -242,7 +246,17 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
         <ul className={styles.entries}>{data.blackouts.map(day =>
           <li key={day.id}>
             <span>{day.label} · {dateRange(day.start_date, day.end_date)}</span>
+            <button disabled={busy} onClick={() => setEditingBlackout(day.id)}>Edit blackout</button>
             <button disabled={busy} onClick={() => void act("blackout_remove", { id: day.id })}>Remove blackout</button>
+            {editingBlackout === day.id && <form onSubmit={event => submit(event, "blackout_edit")}>
+              <fieldset disabled={busy} className={styles.fields}>
+                <input type="hidden" name="id" value={day.id} />
+                <DateInputs defaultDate={day.start_date} endDate={day.end_date} />
+                <label>Blackout label <input name="label" defaultValue={day.label} maxLength={120} required /></label>
+                <button type="submit">Save blackout</button>
+                <button type="button" onClick={() => setEditingBlackout(undefined)}>Cancel</button>
+              </fieldset>
+            </form>}
           </li>
         )}</ul>
       </section>}
@@ -337,22 +351,35 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
                 <button disabled={busy} onClick={() => void act("approve", { id: item.id })}>Review and approve</button>
                 <button disabled={busy} onClick={() => void act("decline", { id: item.id })}>Decline</button>
               </>}
-              {item.status === "approved" && data.manager &&
+              {item.status === "approved" && !item.pending_date_edit && data.manager &&
+                <button disabled={busy} onClick={() => { setEditingRequest(item.id); setConflict(undefined); }}>Edit dates</button>}
+              {item.status === "approved" && !item.pending_date_edit && data.manager &&
                 <button disabled={busy} onClick={() => {
                   if (window.confirm("Reverse this approval, remove the calendar event, and restore any PTO used?")) {
                     void act("reverse", { id: item.id });
                   }
                 }}>Reverse approval</button>}
-              {["approving", "reversing"].includes(item.status) && data.manager &&
+              {(["approving", "reversing"].includes(item.status) || item.pending_date_edit) && data.manager &&
                 <button disabled={busy} onClick={() => void act("retry", { id: item.id })}>Retry calendar sync</button>}
             </div>
+            {item.pending_date_edit && <p className={styles.reason}>
+              Date change syncing · {dateRange(item.pending_date_edit.start_date, item.pending_date_edit.end_date)}
+            </p>}
+            {data.manager && editingRequest === item.id && !item.pending_date_edit && <form onSubmit={event => submit(event, "edit_dates")}>
+              <fieldset disabled={busy} className={styles.fields}>
+                <input type="hidden" name="id" value={item.id} />
+                <DateInputs defaultDate={item.start_date} endDate={item.end_date} singleDay={item.day_portion !== "full"} />
+                <button type="submit">Save dates</button>
+                <button type="button" onClick={() => { setEditingRequest(undefined); setConflict(undefined); }}>Cancel</button>
+              </fieldset>
+            </form>}
             {conflict?.id === item.id && <div className={styles.alert} role="alert">
-              <strong>Calendar conflict. Review these events before approving.</strong>
+              <strong>Calendar conflict. Review these events before continuing.</strong>
               <ul>{conflict.events.map(event =>
                 <li key={event.id}>{event.summary} · {eventRange(event)}</li>
               )}</ul>
               <div className={styles.actions}>
-                <button disabled={busy} onClick={() => void act("approve", { id: item.id, conflict_key: conflict.key })}>Approve anyway</button>
+                <button disabled={busy} onClick={() => void act(conflict.action, { ...conflict.fields, conflict_key: conflict.key })}>{conflict.action === "edit_dates" ? "Save dates anyway" : "Approve anyway"}</button>
                 <button disabled={busy} onClick={() => setConflict(undefined)}>Back</button>
               </div>
             </div>}
