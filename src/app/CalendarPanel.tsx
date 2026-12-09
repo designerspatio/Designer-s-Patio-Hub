@@ -12,8 +12,9 @@ type Event = {
 type Blackout = { id: string; label: string; start_date: string; end_date: string };
 type TimeOff = {
   id: string; employee_id: string; start_date: string; end_date: string;
-  reason: string; use_pto: boolean; day_portion: DayPortion; status: string; charged_days: number;
+  created_at: string; reason: string; use_pto: boolean; day_portion: DayPortion; status: string; charged_days: number;
 };
+type RequestSort = "submitted" | "employee" | "time-off";
 type CalendarData = {
   manager: boolean; events: Event[]; warning: string; blackouts: Blackout[]; requests: TimeOff[];
   employees: { id: string; display_name: string; active: boolean }[];
@@ -120,6 +121,7 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<{ id: string; key: string; events: Event[] }>();
   const [portion, setPortion] = useState<DayPortion>("full");
+  const [requestSort, setRequestSort] = useState<RequestSort>("submitted");
   const [employee, setEmployee] = useState(userId);
   const end = shiftDate(shiftMonth(month, 1), -1);
 
@@ -190,6 +192,15 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
       ["approved", "approving", "reversing"].includes(request.status))
       .reduce((sum, request) => sum + request.charged_days, 0) ?? 0;
     return total - used;
+  }
+
+  const employeeNames = new Map(data?.employees.map(person => [person.id, person.display_name]));
+  const employeeName = (id: string) => employeeNames.get(id) || "Employee";
+  const requests = [...(data?.requests ?? [])];
+  if (requestSort === "employee") {
+    requests.sort((a, b) => employeeName(a.employee_id).localeCompare(employeeName(b.employee_id)));
+  } else if (requestSort === "time-off") {
+    requests.sort((a, b) => a.start_date.localeCompare(b.start_date) || a.end_date.localeCompare(b.end_date));
   }
 
   return <div className={styles.panel}>
@@ -282,14 +293,24 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
       </section>}
 
       <section className={styles.card}>
-        <h2>{data.manager ? "Time-off requests" : "My time-off requests"}</h2>
+        <div className={styles.heading}>
+          <h2>{data.manager ? "Time-off requests" : "My time-off requests"}</h2>
+          <label className={styles.actions}>Sort by
+            <select value={requestSort} onChange={event => setRequestSort(event.target.value as RequestSort)}>
+              <option value="submitted">Submitted · Newest first</option>
+              {data.manager && <option value="employee">Employee · A–Z</option>}
+              <option value="time-off">Time-off date · Earliest first</option>
+            </select>
+          </label>
+        </div>
         {!data.requests.length && <p>No requests yet.</p>}
         <ul className={styles.entries}>
-          {data.requests.map(item => <li key={item.id} className={styles.request}>
-            <strong>{data.manager && (data.employees.find(person => person.id === item.employee_id)?.display_name || "Employee") + " · "}
+          {requests.map(item => <li key={item.id} className={styles.request}>
+            <strong>{data.manager && employeeName(item.employee_id) + " · "}
               {dateRange(item.start_date, item.end_date)}</strong>
             <div className={styles.details}>
               <span className={styles.status}>{statusLabels[item.status] || item.status}</span>
+              <span>Submitted {dateLabel(showroomDateFormat.format(new Date(item.created_at)))}</span>
               <span>{dayPortionLabels[item.day_portion]}</span>
               <span>{item.use_pto ? (item.charged_days ? item.charged_days + (item.charged_days === 1 ? " PTO day" : " PTO days") : "Using PTO") : "Without PTO"}</span>
             </div>
