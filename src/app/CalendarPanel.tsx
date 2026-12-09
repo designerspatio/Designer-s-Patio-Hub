@@ -24,6 +24,9 @@ const dateTimeFormat = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium", timeStyle: "short", timeZone: SHOWROOM_TIME_ZONE,
 });
 const monthFormat = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+const showroomDateFormat = new Intl.DateTimeFormat("en-CA", { timeZone: SHOWROOM_TIME_ZONE });
+const showroomTimeFormat = new Intl.DateTimeFormat("en-US", { timeStyle: "short", timeZone: SHOWROOM_TIME_ZONE });
+const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const statusLabels = { approving: "Approval syncing", reversing: "Reversal syncing" };
 
 function dateLabel(date: string) {
@@ -48,6 +51,57 @@ function shiftMonth(month: string, amount: number) {
   return date.toISOString().slice(0, 10);
 }
 
+function MonthCalendar({ month, end, today, events, blackouts }: {
+  month: string; end: string; today: string; events: Event[]; blackouts: Blackout[];
+}) {
+  const firstWeekday = new Date(month + "T00:00:00Z").getUTCDay();
+  const weeks = Math.ceil((firstWeekday + Number(end.slice(-2))) / weekdays.length);
+  const eventDates = events.flatMap(event => {
+    if (event.start.date && event.end.date) {
+      return [{ event, start: event.start.date, end: shiftDate(event.end.date, -1), time: "" }];
+    }
+    const start = new Date(event.start.dateTime ?? "");
+    const end = new Date(event.end.dateTime ?? "");
+    if (!Number.isFinite(start.valueOf()) || !Number.isFinite(end.valueOf()) || end < start) return [];
+    return [{
+      event,
+      start: showroomDateFormat.format(start),
+      end: showroomDateFormat.format(new Date(Math.max(start.valueOf(), end.valueOf() - 1))),
+      time: showroomTimeFormat.format(start),
+    }];
+  });
+
+  return <div className={styles.monthScroll} tabIndex={0} role="region" aria-label="Monthly calendar">
+    <table className={styles.monthGrid} aria-label={monthFormat.format(new Date(month + "T00:00:00Z"))}>
+      <thead><tr>{weekdays.map(day => <th key={day} scope="col" title={day}>{day.slice(0, 3)}</th>)}</tr></thead>
+      <tbody>
+        {Array.from({ length: weeks }, (_, week) => <tr key={week}>
+          {weekdays.map((weekday, index) => {
+            const date = shiftDate(month, week * weekdays.length + index - firstWeekday);
+            if (date < month || date > end) return <td key={weekday} className={styles.outsideDay} />;
+            const closed = blackouts.filter(day => day.start_date <= date && day.end_date >= date);
+            const scheduled = eventDates.filter(entry => entry.start <= date && entry.end >= date);
+            return <td key={weekday}>
+              <time dateTime={date} aria-current={date === today ? "date" : undefined}
+                aria-label={dateLabel(date)} className={date === today ? styles.today : styles.dayNumber}>
+                {Number(date.slice(-2))}
+              </time>
+              <ul className={styles.dayEvents}>
+                {closed.map(day => <li key={day.id} className={styles.blackout}>Blackout · {day.label}</li>)}
+                {scheduled.map(({ event, start, time }) =>
+                  <li key={event.id} className={styles.event} title={eventRange(event)}>
+                    {time && start === date && <span>{time} </span>}{event.summary}
+                  </li>
+                )}
+              </ul>
+            </td>;
+          })}
+        </tr>)}
+      </tbody>
+    </table>
+  </div>;
+}
+
 function DateInputs({ defaultDate }: { defaultDate: string }) {
   return <>
     <label>Start date <input name="start_date" type="date" defaultValue={defaultDate} required /></label>
@@ -56,7 +110,7 @@ function DateInputs({ defaultDate }: { defaultDate: string }) {
 }
 
 export default function CalendarPanel({ token, userId }: { token: string; userId: string }) {
-  const [today] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: SHOWROOM_TIME_ZONE }).format(new Date()));
+  const [today] = useState(() => showroomDateFormat.format(new Date()));
   const [month, setMonth] = useState(today.slice(0, 7) + "-01");
   const [data, setData] = useState<CalendarData>();
   const [loadedMonth, setLoadedMonth] = useState("");
@@ -147,14 +201,11 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
             <button type="button" disabled={busy} onClick={() => setMonth(shiftMonth(month, 1))}>Next month</button>
           </div>
         </div>
-        {loadedMonth !== month ? <p role="status">{error ? "Events could not be loaded." : "Loading events…"}</p> :
-          data.warning ? <p role="status">{data.warning}</p> :
-          data.events.length ? <ul className={styles.entries}>{data.events.map(event =>
-            <li key={event.id}><strong>{event.summary}</strong> <span>{eventRange(event)}</span></li>
-          )}</ul> : <p>No showroom events this month.</p>}
-        <ul className={styles.entries}>{data.blackouts.filter(day => day.start_date <= end && day.end_date >= month).map(day =>
-          <li key={day.id}><strong>Blackout · {day.label}</strong> <span>{dateRange(day.start_date, day.end_date)}</span></li>
-        )}</ul>
+        {loadedMonth !== month ?
+          <p role="status">{error ? "Events could not be loaded." : "Loading events…"}</p> :
+          data.warning && <p role="status">{data.warning}</p>}
+        <MonthCalendar month={month} end={end} today={today} blackouts={data.blackouts}
+          events={loadedMonth === month ? data.events : []} />
       </section>
 
       {data.manager && <section className={styles.card} aria-labelledby="showroom-blackouts">

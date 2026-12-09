@@ -20,3 +20,18 @@
 .status { text-transform: capitalize; font-weight: 600; }
 .reason { overflow-wrap: anywhere; white-space: pre-wrap; }
 .alert { padding: 10px; background: #fff3d8; color: #663d00; border-radius: 6px; overflow-wrap: anywhere; }
+
+.monthScroll { overflow-x: auto; border: 1px solid #dce4ed; border-radius: 8px; }
+.monthGrid { width: 100%; min-width: 560px; table-layout: fixed; border-collapse: collapse; }
+.monthGrid th { padding: 9px 5px; background: #f2f6fa; color: #35516b; font-size: 12px; text-align: center; }
+.monthGrid td { height: 94px; padding: 6px; vertical-align: top; border: 1px solid #e6edf4; border-bottom: 0; }
+.monthGrid td:first-child { border-left: 0; }
+.monthGrid td:last-child { border-right: 0; }
+.outsideDay { background: #f8fafc; }
+.dayNumber, .today { display: inline-grid; place-items: center; min-width: 23px; height: 23px; font-weight: 600; font-size: 12px; }
+.today { border-radius: 50%; background: #173756; color: #fff; }
+.dayEvents { display: grid; gap: 4px; list-style: none; padding: 0; margin: 4px 0 0; }
+.event, .blackout { padding: 3px 5px; border-radius: 4px; font-size: 12px; line-height: 1.3; overflow-wrap: anywhere; }
+.event { background: #eaf1f9; color: #173756; }
+.event span { font-weight: 600; }
+.blackout { background: #fff3d8; color: #663d00; }
