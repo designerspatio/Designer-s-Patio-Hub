@@ -35,3 +35,9 @@
 .event { background: #eaf1f9; color: #173756; }
 .event span { font-weight: 600; }
 .blackout { background: #fff3d8; color: #663d00; }
+
+.balances { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+.balances :is(th, td) { padding: 8px 10px; border-bottom: 1px solid #e6edf4; text-align: left; }
+.balances :is(th, td):last-child { text-align: right; }
+.balances thead { background: #f2f6fa; }
+.balances tbody th { font-weight: 500; }

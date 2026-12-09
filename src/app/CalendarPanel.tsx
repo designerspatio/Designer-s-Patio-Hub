@@ -207,6 +207,12 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
     {error && <p role="alert" className={styles.alert}>{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {!data ? (!error && <p>Loading showroom calendar…</p>) : <>
+      {!data.manager && <section className={styles.card} aria-labelledby="my-pto-balance">
+        <div className={styles.heading}>
+          <h2 id="my-pto-balance">My PTO balance</h2>
+          <strong>{remaining(userId)} days remaining</strong>
+        </div>
+      </section>}
       <section className={styles.card} aria-labelledby="showroom-calendar">
         <div className={styles.heading}>
           <h2 id="showroom-calendar">Showroom calendar</h2>
@@ -242,10 +248,7 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
       </section>}
 
       <section className={styles.card}>
-        <div className={styles.heading}>
-          <h2>Request time off</h2>
-          <strong>{remaining(userId)} PTO days remaining</strong>
-        </div>
+        <h2>Request time off</h2>
         <form onSubmit={event => submit(event, "submit")}>
           <fieldset disabled={busy} className={styles.fields}>
             <DateInputs defaultDate={today} singleDay={portion !== "full"} />
@@ -271,7 +274,19 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
       </section>
 
       {data.manager && <section className={styles.card}>
-        <h2>Employee PTO allowances</h2>
+        <h2>Employee PTO balances</h2>
+        <table className={styles.balances} aria-label="Employee PTO balances">
+          <thead><tr><th scope="col">Employee</th><th scope="col">PTO days remaining</th></tr></thead>
+          <tbody>
+            {data.employees.filter(person => person.active).map(person =>
+              <tr key={person.id}>
+                <th scope="row">{employeeName(person.id)}</th>
+                <td>{remaining(person.id)}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <h3>Edit PTO allowance</h3>
         <form onSubmit={event => submit(event, "allowance")}>
           <fieldset disabled={busy} className={styles.fields}>
             <label>Employee
