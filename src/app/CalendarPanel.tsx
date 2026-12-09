@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { shiftDate, SHOWROOM_TIME_ZONE } from "./calendarDates";
+import { dayPortionLabels, type DayPortion } from "./timeOff";
 import styles from "./CalendarPanel.module.css";
 
 type Event = {
@@ -11,7 +12,7 @@ type Event = {
 type Blackout = { id: string; label: string; start_date: string; end_date: string };
 type TimeOff = {
   id: string; employee_id: string; start_date: string; end_date: string;
-  reason: string; use_pto: boolean; status: string; charged_days: number;
+  reason: string; use_pto: boolean; day_portion: DayPortion; status: string; charged_days: number;
 };
 type CalendarData = {
   manager: boolean; events: Event[]; warning: string; blackouts: Blackout[]; requests: TimeOff[];
@@ -102,10 +103,10 @@ function MonthCalendar({ month, end, today, events, blackouts }: {
   </div>;
 }
 
-function DateInputs({ defaultDate }: { defaultDate: string }) {
+function DateInputs({ defaultDate, singleDay = false }: { defaultDate: string; singleDay?: boolean }) {
   return <>
-    <label>Start date <input name="start_date" type="date" defaultValue={defaultDate} required /></label>
-    <label>End date <input name="end_date" type="date" defaultValue={defaultDate} required /></label>
+    <label>{singleDay ? "Date" : "Start date"} <input name="start_date" type="date" defaultValue={defaultDate} required /></label>
+    {!singleDay && <label>End date <input name="end_date" type="date" defaultValue={defaultDate} required /></label>}
   </>;
 }
 
@@ -118,6 +119,7 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState<{ id: string; key: string; events: Event[] }>();
+  const [portion, setPortion] = useState<DayPortion>("full");
   const [employee, setEmployee] = useState(userId);
   const end = shiftDate(shiftMonth(month, 1), -1);
 
@@ -160,6 +162,7 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
       }
       if (!response.ok) throw new Error(result.error);
       form?.reset();
+      if (action === "submit") setPortion("full");
       setNotice(result.warning || (action === "submit" ? "Time-off request submitted." : "Calendar changes saved."));
       await load();
     } catch (error) {
@@ -173,6 +176,7 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
     event.preventDefault();
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form));
+    if (action === "submit" && portion !== "full") values.end_date = values.start_date;
     void act(action, {
       ...values,
       ...(action === "submit" && { use_pto: values.use_pto === "yes" }),
@@ -233,7 +237,14 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
         </div>
         <form onSubmit={event => submit(event, "submit")}>
           <fieldset disabled={busy} className={styles.fields}>
-            <DateInputs defaultDate={today} />
+            <DateInputs defaultDate={today} singleDay={portion !== "full"} />
+            <label>Duration
+              <select name="day_portion" value={portion} onChange={event => setPortion(event.target.value as DayPortion)}>
+                {Object.entries(dayPortionLabels).map(([value, label]) =>
+                  <option key={value} value={value}>{label}</option>
+                )}
+              </select>
+            </label>
             <label>Use PTO?
               <select name="use_pto" required defaultValue="">
                 <option value="" disabled>Choose an option</option>
@@ -242,7 +253,7 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
               </select>
             </label>
             <label className={styles.full}>Reason <textarea name="reason" maxLength={1000} required /></label>
-            <p className={styles.full}>PTO is counted in whole weekdays. Only you and Geneva can see the reason.</p>
+            <p className={styles.full}>PTO is counted in full or half weekdays. Only you and Geneva can see the reason.</p>
             <button type="submit">Submit request</button>
           </fieldset>
         </form>
@@ -261,7 +272,7 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
             </label>
             <label>Total PTO days
               <input key={employee + ":" + data.allowances.find(row => row.employee_id === employee)?.days}
-                type="number" name="days" min={0} max={365} step={1} required
+                type="number" name="days" min={0} max={365} step={0.5} required
                 defaultValue={data.allowances.find(row => row.employee_id === employee)?.days ?? 0} />
             </label>
             <span>{remaining(employee)} days remaining</span>
@@ -279,7 +290,8 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
               {dateRange(item.start_date, item.end_date)}</strong>
             <div className={styles.details}>
               <span className={styles.status}>{statusLabels[item.status] || item.status}</span>
-              <span>{item.use_pto ? (item.charged_days ? item.charged_days + " PTO days" : "Using PTO") : "Without PTO"}</span>
+              <span>{dayPortionLabels[item.day_portion]}</span>
+              <span>{item.use_pto ? (item.charged_days ? item.charged_days + (item.charged_days === 1 ? " PTO day" : " PTO days") : "Using PTO") : "Without PTO"}</span>
             </div>
             <p className={styles.reason}>{item.reason}</p>
             <div className={styles.actions}>

@@ -1,8 +1,9 @@
 "use client";
-import {useCallback,useEffect,useMemo,useState} from "react";
+import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import type {SupabaseClient} from "@supabase/supabase-js";
 import {CLOCK_EMPLOYEES,GENEVA_ID,CLOCK_TZ,sundayOf,chicagoDay,addDays,weekBounds,workedHours,formatHours,formatPunch,chicagoInput,chicagoToIso,correctionTime,type ClockSegment,type ClockAdjustment} from "./timeClock";
 import styles from "./TimeClockPanel.module.css";
+import {dayPortionLabels,timeOffPayLabel,type WeeklyTimeOff} from "./timeOff";
 import {exportTimecardPdf} from "./timeClockPdf";
 type Props={supabase:SupabaseClient|null;userId:string;owner?:boolean};
 type Correction={id:string;kind:"work"|"break";start:string;end:string;reason:string};
@@ -12,6 +13,7 @@ export default function TimeClockPanel({supabase,userId,owner=false}:Props){
  const authorized=CLOCK_EMPLOYEES.some(u=>u.id===userId);
  const [selected,setSelected]=useState<string>(isOwner?CLOCK_EMPLOYEES[0].id:userId);
  const [allView,setAllView]=useState(false);
+ const [weeklyTimeOff,setWeeklyTimeOff]=useState<{week:string;rows:WeeklyTimeOff[];failed:boolean}>();
  const [allRows,setAllRows]=useState<ClockSegment[]>([]);
  const [week,setWeek]=useState(()=>sundayOf(chicagoDay(new Date())));
  const [rows,setRows]=useState<ClockSegment[]>([]);
@@ -27,10 +29,12 @@ export default function TimeClockPanel({supabase,userId,owner=false}:Props){
  const employee=isOwner?selected:userId;
  const bounds=useMemo(()=>weekBounds(week),[week]);
  const start=Date.parse(bounds.start),end=Date.parse(bounds.end);
+ const refreshSequence=useRef(0);
  const refresh=useCallback(async()=>{
   if(!supabase||!(isOwner||authorized))return;
+  const sequence=++refreshSequence.current;
   setLoading(true);setError("");
-  const [segments,opened,adjustments,everyone]=await Promise.all([
+  const [segments,opened,adjustments,everyone,timeOff]=await Promise.all([
    supabase.from("time_clock_segments").select("id,employee_id,kind,started_at,ended_at")
     .eq("employee_id",employee).gte("started_at",new Date(start-86400000).toISOString()).lt("started_at",bounds.end).order("started_at"),
    supabase.from("time_clock_segments").select("id,employee_id,kind,started_at,ended_at")
@@ -40,8 +44,11 @@ export default function TimeClockPanel({supabase,userId,owner=false}:Props){
    isOwner?supabase.from("time_clock_segments").select("id,employee_id,kind,started_at,ended_at")
     .in("employee_id",CLOCK_EMPLOYEES.map(e=>e.id))
     .gte("started_at",new Date(start-86400000).toISOString()).lt("started_at",bounds.end)
-    .order("started_at"):Promise.resolve({data:[],error:null})
+    .order("started_at"):Promise.resolve({data:[],error:null}),
+   isOwner?supabase.rpc("hub_weekly_time_off",{p_week:week}):Promise.resolve({data:[],error:null})
   ]);
+  if(sequence!==refreshSequence.current)return;
+  if(isOwner)setWeeklyTimeOff({week,rows:(timeOff.data||[]) as WeeklyTimeOff[],failed:Boolean(timeOff.error)});
   if(segments.error||opened.error||adjustments.error||everyone.error){
    setError(segments.error?.message||opened.error?.message||adjustments.error?.message||everyone.error?.message||"Unable to load timecard");
   }else{
@@ -52,7 +59,7 @@ export default function TimeClockPanel({supabase,userId,owner=false}:Props){
    if(isOwner)setAllRows((everyone.data||[]) as ClockSegment[]);
   }
   setLoading(false);
- },[supabase,employee,start,end,bounds.end,isOwner,authorized]);
+ },[supabase,employee,start,end,bounds.end,isOwner,authorized,week]);
  useEffect(()=>{void refresh();},[refresh]);
  useEffect(()=>{const id=setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(id);},[]);
  const stalePunch=Boolean(active&&chicagoDay(new Date(active.started_at))!==chicagoDay(new Date(now)));
@@ -65,17 +72,22 @@ export default function TimeClockPanel({supabase,userId,owner=false}:Props){
  async function exportPdf(scope:"employee"|"all"){
   if(!isOwner||!supabase||busy)return;
   setBusy(true);setError("");setNotice("");
-  const {data,error:loadError}=await supabase.from("time_clock_segments")
+  const [{data,error:loadError}, timeOff]=await Promise.all([supabase.from("time_clock_segments")
     .select("id,employee_id,kind,started_at,ended_at")
     .in("employee_id",scope==="all"?CLOCK_EMPLOYEES.map(e=>e.id):[employee])
     .gte("started_at",new Date(start-86400000).toISOString())
-    .lt("started_at",bounds.end).order("started_at");
-  if(loadError){setError("Could not export timecards: "+loadError.message);}
+    .lt("started_at",bounds.end).order("started_at"),
+    supabase.rpc("hub_weekly_time_off",{p_week:week})
+  ]);
+  if(loadError||timeOff.error){setError("Could not export the complete timecard: "+(loadError||timeOff.error).message);}
   else{
    const records=(data||[]) as ClockSegment[];
-   const people=scope==="all"?CLOCK_EMPLOYEES.filter(p=>true):CLOCK_EMPLOYEES.filter(p=>p.id===employee);
-   exportTimecardPdf(week,people.map(p=>({
-    name:p.name,segments:records.filter(r=>r.employee_id===p.id)
+   const leave=(timeOff.data||[]) as WeeklyTimeOff[];
+   const people=new Map<string,string>();
+   CLOCK_EMPLOYEES.filter(p=>scope==="all"||p.id===employee).forEach(p=>people.set(p.id,p.name));
+   if(scope==="all")leave.forEach(row=>{if(!people.has(row.employee_id))people.set(row.employee_id,row.employee_name);});
+   exportTimecardPdf(week,Array.from(people,([id,name])=>({
+    name,segments:records.filter(row=>row.employee_id===id),timeOff:leave.filter(row=>row.employee_id===id)
    })));
    setNotice("Weekly timecard PDF downloaded.");
   }
@@ -173,6 +185,20 @@ export default function TimeClockPanel({supabase,userId,owner=false}:Props){
     <td>{row.kind==="work"?formatHours(workedHours([row],start,end,now)):"0.00"}</td>
     {isOwner&&<td><button type="button" disabled={busy} onClick={()=>editRow(row)}>Correct Existing Punch</button></td>}</tr>)}
    </tbody><tfoot><tr><td colSpan={4}>Sunday–Saturday total</td><td>{formatHours(total)}</td>{isOwner&&<td/>}</tr></tfoot></table></div>}
+  {isOwner&&<section aria-label="Approved time off">
+   <h3>Approved Time Off This Week</h3>
+   {loading||weeklyTimeOff?.week!==week?<p>Loading time off…</p>:
+    weeklyTimeOff.failed?<p role="alert">Could not load approved time off.</p>:
+    <div className={styles.scroller}><table>
+     <thead><tr>{allView&&<th>Employee</th>}<th>Date</th><th>Duration</th><th>Pay</th></tr></thead>
+     <tbody>{weeklyTimeOff.rows.filter(row=>allView||row.employee_id===employee).map(row=>
+      <tr key={row.id+row.day}>{allView&&<td>{row.employee_name}</td>}
+       <td>{displayDay(row.day)}</td><td>{dayPortionLabels[row.day_portion]}</td><td>{timeOffPayLabel(row.paid)}</td>
+      </tr>
+     )}{!weeklyTimeOff.rows.some(row=>allView||row.employee_id===employee)&&
+      <tr><td colSpan={allView?4:3}>No approved time off this week.</td></tr>}</tbody>
+    </table></div>}
+  </section>}
   <div className={styles.days}>{Array.from({length:7},(_,i)=>{const day=addDays(week,i);const from=Date.parse(chicagoToIso(day+"T00:00")!);const to=Date.parse(chicagoToIso(addDays(day,1)+"T00:00")!);return <div key={day}><small>{new Date(day+"T12:00:00Z").toLocaleDateString("en-US",{timeZone:"UTC",weekday:"short"})}</small><strong>{formatHours(workedHours(isOwner&&allView?allRows:rows,from,to,now))}</strong></div>;})}</div>
   {isOwner&&!allView&&correction&&<div className={styles.editor}><h3>{correction.id?"Correct Existing Punch":"Add Missing Shift"}</h3>
    <p className={styles.editorHelp}>{correction.id

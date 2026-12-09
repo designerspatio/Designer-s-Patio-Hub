@@ -1,5 +1,6 @@
 import {CLOCK_TZ,addDays,workedHours,weekBounds,formatHours,type ClockSegment} from "./timeClock";
-export type PdfTimecard={name:string;segments:ClockSegment[]};
+import {dayPortionLabels,timeOffPayLabel,type WeeklyTimeOff} from "./timeOff";
+export type PdfTimecard={name:string;segments:ClockSegment[];timeOff?:WeeklyTimeOff[]};
 const safe=(v:string)=>v.normalize("NFKD").replace(/[^\x20-\x7e]/g,"-").replace(/\\/g,"\\\\").replace(/\(/g,"\\(").replace(/\)/g,"\\)");
 const stamp=(v:string)=>new Date(v).toLocaleString("en-US",{timeZone:CLOCK_TZ,month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
 export function makeTimecardPdf(week:string,entries:PdfTimecard[],now=Date.now()):Blob{
@@ -17,7 +18,12 @@ export function makeTimecardPdf(week:string,entries:PdfTimecard[],now=Date.now()
   const total=workedHours(person.segments,begin,finish,now);allHours+=total;
   lines.push("",`TOTAL WORKED HOURS: ${formatHours(total)}  (breaks excluded)`);
   lines.push("Recorded punches include Geneva's approved corrections.");
-  for(let i=0;i<lines.length;i+=42)pages.push(i?["DESIGNER'S PATIO | TIMECARD (continued)",...lines.slice(i,i+41)]:lines.slice(i,i+42));
+  if(person.timeOff?.length){
+   lines.push("","APPROVED TIME OFF");
+   for(const row of person.timeOff)lines.push(`${row.day}   ${dayPortionLabels[row.day_portion]}   ${timeOffPayLabel(row.paid)}`);
+  }
+  pages.push(lines.slice(0,42));
+  for(let i=42;i<lines.length;i+=41)pages.push(["DESIGNER'S PATIO | TIMECARD (continued)",...lines.slice(i,i+41)]);
  }
  if(entries.length>1)pages.push(["DESIGNER'S PATIO | ALL EMPLOYEES","",`Sunday ${week} - Saturday ${addDays(week,6)}`,"",...entries.map(p=>`${p.name}: ${formatHours(workedHours(p.segments,begin,finish,now))} hours`),"",`ALL EMPLOYEES TOTAL: ${formatHours(allHours)} hours`,"Unpaid breaks excluded. Open punches are calculated through export time."]);
  const objects:string[]=["","<< /Type /Catalog /Pages 2 0 R >>","","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"];

@@ -10,7 +10,7 @@ const calendarAccess = {
   storage: "Calendar storage is not configured.",
   forbidden: "An active Hub account is required to view the calendar.",
 };
-const requestFields = "id,employee_id,start_date,end_date,use_pto,reason,status,charged_days,created_at,decision_at";
+const requestFields = "id,employee_id,start_date,end_date,use_pto,day_portion,reason,status,charged_days,created_at,decision_at";
 
 export const maxDuration = 60;
 
@@ -93,6 +93,11 @@ export async function POST(request: Request) {
       args.end_date = end;
     }
     if (action === "submit") {
+      const portion = body.day_portion ?? "full";
+      if (!["full", "am", "pm"].includes(portion) || (portion !== "full" && args.start_date !== args.end_date)) {
+        throw new HttpError("Choose a single date for a half-day request.");
+      }
+      args.day_portion = portion;
       if (typeof body.use_pto !== "boolean" || typeof body.reason !== "string" ||
         !body.reason.trim() || body.reason.length > 1000) {
         throw new HttpError("Choose whether to use PTO and enter a reason of up to 1,000 characters.");
@@ -106,8 +111,8 @@ export async function POST(request: Request) {
       args.label = body.label;
     } else if (action === "allowance") {
       if (typeof body.employee_id !== "string" || !uuid.test(body.employee_id) ||
-        !Number.isInteger(body.days) || body.days < 0 || body.days > 365) {
-        throw new HttpError("Select an employee and enter a whole number of PTO days from 0 to 365.");
+        typeof body.days !== "number" || !Number.isInteger(body.days * 2) || body.days < 0 || body.days > 365) {
+        throw new HttpError("Select an employee and enter PTO days from 0 to 365 in half-day increments.");
       }
       args.employee_id = body.employee_id;
       args.days = body.days;

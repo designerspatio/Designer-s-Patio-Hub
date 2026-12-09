@@ -64,10 +64,13 @@ export async function showroomCalendar(id = calendarId()) {
       } while (true);
       return events;
     },
-    async add(request: { id: string; start_date: string; end_date: string }, employee: string) {
+    async add(request: { id: string; start_date: string; end_date: string; day_portion: string }, employee: string) {
       const eventId = "hubpto" + request.id.replace(/-/g, "");
+      const portion = request.day_portion === "am" ? " (AM half-day)" :
+        request.day_portion === "pm" ? " (PM half-day)" : "";
       const response = await call("", "POST", {
-        id: eventId, summary: employee + " — Out of office",
+        id: eventId, summary: employee + " — Out of office" + portion,
+        ...(portion && { transparency: "transparent" }),
         start: { date: request.start_date }, end: { date: shiftDate(request.end_date, 1) },
         extendedProperties: { private: { hubTimeOff: request.id } },
       });
