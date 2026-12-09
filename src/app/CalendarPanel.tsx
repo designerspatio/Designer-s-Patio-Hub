@@ -157,6 +157,24 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
         )}</ul>
       </section>
 
+      {data.manager && <section className={styles.card} aria-labelledby="showroom-blackouts">
+        <h2 id="showroom-blackouts">Showroom blackout dates</h2>
+        <p>These dates block time-off approvals for everyone, including requests without PTO.</p>
+        <form onSubmit={event => submit(event, "blackout_add")}>
+          <fieldset disabled={busy} className={styles.fields}>
+            <DateInputs defaultDate={today} />
+            <label>Blackout label <input name="label" maxLength={120} required /></label>
+            <button type="submit">Add blackout</button>
+          </fieldset>
+        </form>
+        <ul className={styles.entries}>{data.blackouts.map(day =>
+          <li key={day.id}>
+            <span>{day.label} · {dateRange(day.start_date, day.end_date)}</span>
+            <button disabled={busy} onClick={() => void act("blackout_remove", { id: day.id })}>Remove blackout</button>
+          </li>
+        )}</ul>
+      </section>}
+
       <section className={styles.card}>
         <div className={styles.heading}>
           <h2>Request time off</h2>
@@ -180,7 +198,7 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
       </section>
 
       {data.manager && <section className={styles.card}>
-        <h2>Manage PTO and blackout dates</h2>
+        <h2>Employee PTO allowances</h2>
         <form onSubmit={event => submit(event, "allowance")}>
           <fieldset disabled={busy} className={styles.fields}>
             <label>Employee
@@ -199,19 +217,6 @@ export default function CalendarPanel({ token, userId }: { token: string; userId
             <button type="submit">Save PTO allowance</button>
           </fieldset>
         </form>
-        <form onSubmit={event => submit(event, "blackout_add")}>
-          <fieldset disabled={busy} className={styles.fields}>
-            <DateInputs defaultDate={today} />
-            <label>Blackout label <input name="label" maxLength={120} required /></label>
-            <button type="submit">Add blackout</button>
-          </fieldset>
-        </form>
-        <ul className={styles.entries}>{data.blackouts.map(day =>
-          <li key={day.id}>
-            <span>{day.label} · {dateRange(day.start_date, day.end_date)}</span>
-            <button disabled={busy} onClick={() => void act("blackout_remove", { id: day.id })}>Remove blackout</button>
-          </li>
-        )}</ul>
       </section>}
 
       <section className={styles.card}>
