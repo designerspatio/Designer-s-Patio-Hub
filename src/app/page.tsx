@@ -4398,24 +4398,31 @@ export default function Home() {
         return;
       }
 
-      const { data, error } = await supabase
-        .from("price_list_items")
-        .select(priceListItemColumns)
-        .in("price_list_id", approvedListIds)
-        .eq("active", true)
-        .order("sku", { ascending: true });
+      const items: PriceListItem[] = [];
+      const pageSize = 500;
+      for (let start = 0; !cancelled; start += pageSize) {
+        const { data, error } = await supabase
+          .from("price_list_items")
+          .select(priceListItemColumns)
+          .in("price_list_id", approvedListIds)
+          .eq("active", true)
+          .order("sku", { ascending: true })
+          .order("id")
+          .range(start, start + pageSize - 1);
 
-      if (cancelled) return;
+        if (cancelled) return;
+        if (error) {
+          setMessage(`Could not load quote price list products: ${error.message}`);
+          setQuotePriceListItems([]);
+          return;
+        }
 
-      if (error) {
-        setMessage(
-          `Could not load quote price list products: ${error.message}`
-        );
-        setQuotePriceListItems([]);
-        return;
+        const page = (data || []) as PriceListItem[];
+        items.push(...page);
+        if (page.length < pageSize) break;
       }
 
-      setQuotePriceListItems((data || []) as PriceListItem[]);
+      if (!cancelled) setQuotePriceListItems(items);
     }
 
     loadQuotePriceListItems();
@@ -7275,16 +7282,6 @@ export default function Home() {
         return next;
       })
     );
-  }
-
-  function quotePriceListLabel(item: PriceListItem) {
-    return [
-      item.sku,
-      item.product_name || item.description || "Price list item",
-      item.grade ? `Grade ${item.grade}` : "",
-    ]
-      .filter(Boolean)
-      .join(" — ");
   }
 
   function applyQuotePriceListItem(
@@ -25337,51 +25334,21 @@ export default function Home() {
                       (manufacturer) =>
                         manufacturer.id === item.manufacturer_id
                     );
-                    const manufacturerPriceListItems =
-                      quotePriceListItems.filter(
-                        (priceListItem) =>
-                          priceListItem.manufacturer_id ===
-                          item.manufacturer_id
-                      );
-                    const manufacturerApprovedPriceLists =
-                      priceLists.filter(
-                        (priceList) =>
-                          priceList.manufacturer_id ===
-                            item.manufacturer_id &&
-                          priceList.active !== false &&
-                          priceList.approved_for_pricing === true
-                      );
-                    const priceBrowserOpen =
-                      quotePriceBrowserItemId === item.local_id;
-                    const priceBrowserTerm = priceBrowserOpen
-                      ? quotePriceBrowserSearch
-                          .trim()
-                          .toLowerCase()
-                      : "";
-                    const visiblePriceListItems =
-                      manufacturerPriceListItems
-                        .filter((priceListItem) => {
-                          if (!priceBrowserTerm) return true;
-                          const source = priceLists.find(
-                            (priceList) =>
-                              priceList.id ===
-                              priceListItem.price_list_id
-                          );
-                          return [
-                            priceListItem.sku,
-                            priceListItem.product_name,
-                            priceListItem.collection,
-                            priceListItem.description,
-                            priceListItem.grade,
-                            source?.title,
-                            source?.version,
-                          ]
-                            .filter(Boolean)
-                            .join(" ")
-                            .toLowerCase()
-                            .includes(priceBrowserTerm);
-                        })
-                        .slice(0, 100);
+                    const priceBrowserOpen = quotePriceBrowserItemId === item.local_id;
+                    const priceBrowserTerm = quotePriceBrowserSearch.trim().toLowerCase();
+                    const manufacturerApprovedPriceLists = priceBrowserOpen ? priceLists.filter(list =>
+                      item.manufacturer_id && list.manufacturer_id === item.manufacturer_id &&
+                      list.active !== false && list.approved_for_pricing === true
+                    ) : [];
+                    const priceListMatches = priceBrowserOpen ? quotePriceListItems.filter(row =>
+                      (!item.manufacturer_id || row.manufacturer_id === item.manufacturer_id) &&
+                      (!priceBrowserTerm || [row.sku, row.product_name, row.collection, row.description, row.grade]
+                        .some(value => value?.toLowerCase().includes(priceBrowserTerm)))
+                    ).sort((a, b) =>
+                      Number(b.sku.toLowerCase() === priceBrowserTerm) - Number(a.sku.toLowerCase() === priceBrowserTerm) ||
+                      Number(b.sku.toLowerCase().startsWith(priceBrowserTerm)) - Number(a.sku.toLowerCase().startsWith(priceBrowserTerm))
+                    ) : [];
+                    const visiblePriceListItems = priceListMatches.slice(0, 100);
                     const extended =
                       numberOrZero(item.quantity) *
                       numberOrZero(item.unit_price);
@@ -25475,85 +25442,27 @@ export default function Home() {
                             </select>
                           </FormField>
 
-                          <FormField
-                            label="Price List Product"
-                            wide
-                          >
-                            <div className="quote-price-picker">
-                              <input
-                                key={`${item.local_id}-${item.manufacturer_id}`}
-                                list={`quote-price-list-${item.local_id}`}
-                                disabled={!item.manufacturer_id}
-                                placeholder={
-                                  !item.manufacturer_id
-                                    ? "Choose a manufacturer first"
-                                    : manufacturerPriceListItems.length === 0
-                                      ? "No approved price list rows"
-                                      : "Search by SKU or product name"
-                                }
-                                onChange={(event) => {
-                                  const selected =
-                                    manufacturerPriceListItems.find(
-                                      (priceListItem) =>
-                                        quotePriceListLabel(
-                                          priceListItem
-                                        ) === event.target.value
-                                    );
-
-                                  if (selected) {
-                                    applyQuotePriceListItem(
-                                      item.local_id,
-                                      selected
-                                    );
-                                  }
-                                }}
-                              />
+                          {!item.inventory_item_id && item.item_type !== "Stock Item" && (
+                            <FormField label="Price List Product" wide>
                               <button
                                 type="button"
                                 className="quote-price-browse-button"
-                                disabled={!item.manufacturer_id}
+                                aria-expanded={priceBrowserOpen}
                                 onClick={() => {
-                                  setQuotePriceBrowserItemId(
-                                    priceBrowserOpen
-                                      ? null
-                                      : item.local_id
-                                  );
-                                  setQuotePriceBrowserSearch("");
+                                  setQuotePriceBrowserItemId(priceBrowserOpen ? null : item.local_id);
+                                  setQuotePriceBrowserSearch(priceBrowserOpen ? "" : item.sku);
                                 }}
                               >
-                                {priceBrowserOpen
-                                  ? "Hide Price List"
-                                  : "Browse Price List"}
+                                {priceBrowserOpen ? "Close price list search" : "Search price-list SKUs"}
                               </button>
-                            </div>
-                            <datalist
-                              id={`quote-price-list-${item.local_id}`}
-                            >
-                              {manufacturerPriceListItems.map(
-                                (priceListItem) => (
-                                  <option
-                                    key={priceListItem.id}
-                                    value={quotePriceListLabel(
-                                      priceListItem
-                                    )}
-                                  />
-                                )
-                              )}
-                            </datalist>
-                          </FormField>
+                            </FormField>
+                          )}
 
-                          {priceBrowserOpen && (
+                          {priceBrowserOpen && !item.inventory_item_id && item.item_type !== "Stock Item" && (
                             <div className="quote-price-browser">
                               <div className="quote-price-browser-head">
                                 <div>
-                                  <strong>
-                                    {manufacturer?.name || "Manufacturer"} Price List
-                                  </strong>
-                                  <span>
-                                    {manufacturerPriceListItems.length > 0
-                                      ? `${manufacturerPriceListItems.length} approved pricing row${manufacturerPriceListItems.length === 1 ? "" : "s"}`
-                                      : "No structured pricing rows are loaded yet."}
-                                  </span>
+                                  <strong>{manufacturer ? `${manufacturer.name} Price Lists` : "All Approved Price Lists"}</strong>
                                 </div>
                                 <input
                                   autoFocus
@@ -25563,7 +25472,8 @@ export default function Home() {
                                       event.target.value
                                     )
                                   }
-                                  placeholder="Search SKU, collection, product, grade..."
+                                  aria-label="Search approved price-list items"
+                                  placeholder="SKU, product, collection or grade"
                                 />
                               </div>
 
@@ -25596,15 +25506,16 @@ export default function Home() {
                                 </div>
                               )}
 
-                              {manufacturerPriceListItems.length === 0 ? (
+                              {visiblePriceListItems.length === 0 ? (
                                 <div className="quote-price-browser-empty">
-                                  <strong>No price-list rows to browse.</strong>
-                                  <span>
-                                    You can still open the original PDF above and
-                                    type the price manually. Structured rows can
-                                    also be added to the Price List library without
-                                    using OpenAI.
-                                  </span>
+                                  <strong>{quotePriceListItems.some(row => !item.manufacturer_id || row.manufacturer_id === item.manufacturer_id)
+                                    ? "No pricing rows match your search."
+                                    : "No saved SKU rows are available for these price lists."}</strong>
+                                  <span>{item.manufacturer_id
+                                    ? manufacturerApprovedPriceLists.some(list => list.file_path)
+                                      ? "Open the vendor PDF above, or add SKU rows in Price Lists."
+                                      : "Add SKU rows to an approved list in Price Lists."
+                                    : "Choose a manufacturer to see its approved vendor PDFs."}</span>
                                 </div>
                               ) : (
                                 <>
@@ -25648,6 +25559,7 @@ export default function Home() {
                                               </b>
                                               <small>
                                                 {[
+                                                  manufacturerName(priceListItem.manufacturer_id),
                                                   priceListItem.collection,
                                                   source?.title,
                                                   source?.version,
@@ -25672,18 +25584,11 @@ export default function Home() {
                                       }
                                     )}
                                   </div>
-                                  {visiblePriceListItems.length === 0 && (
-                                    <div className="quote-price-browser-empty">
-                                      No pricing rows match “{quotePriceBrowserSearch}”.
+                                  {priceListMatches.length > visiblePriceListItems.length && (
+                                    <div className="quote-price-browser-note">
+                                      Showing 100 of {priceListMatches.length} matches. Refine your search to narrow the list.
                                     </div>
                                   )}
-                                  {manufacturerPriceListItems.length > 100 &&
-                                    !quotePriceBrowserSearch.trim() && (
-                                      <div className="quote-price-browser-note">
-                                        Showing the first 100 rows. Search by SKU,
-                                        product, collection, or grade to narrow it.
-                                      </div>
-                                    )}
                                 </>
                               )}
                             </div>
@@ -41494,13 +41399,6 @@ const appCss = `
     }
   }
 
-  .quote-price-picker {
-    display: grid;
-    grid-template-columns: minmax(0,1fr) auto;
-    gap: 8px;
-    align-items: center;
-  }
-
   .quote-price-browse-button {
     border: 1px solid #b9cddd;
     border-radius: 9px;
@@ -41512,11 +41410,6 @@ const appCss = `
     font-size: 11px;
     white-space: nowrap;
     cursor: pointer;
-  }
-
-  .quote-price-browse-button:disabled {
-    opacity: .45;
-    cursor: not-allowed;
   }
 
   .quote-price-browser {
@@ -41536,12 +41429,8 @@ const appCss = `
     margin-bottom: 10px;
   }
 
-  .quote-price-browser-head strong,
-  .quote-price-browser-head span {
-    display: block;
-  }
-
   .quote-price-browser-head strong {
+    display: block;
     font-size: 13px;
     color: #173f5b;
   }
@@ -41776,7 +41665,6 @@ const appCss = `
       grid-template-columns: 1fr;
     }
 
-    .quote-price-picker,
     .quote-price-browser-head {
       grid-template-columns: 1fr;
     }
