@@ -40933,12 +40933,14 @@ const appCss = `
   .scan-result-heading { display: grid; gap: 8px; }
   .scan-detail-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-top: 14px; }
 
-  @media (max-width: 600px) {
+  @media (max-width: 900px) {
+    .hub-shell-scanning { overflow-x: clip; }
     .hub-shell-scanning > .sidebar,
     .hub-shell-scanning > .main-area > .topbar { display: none; }
     .scanner-back { display: block; justify-self: start; }
-    .badge-scanner h1 { font-size: 24px; }
-    .scanner-card, .scan-result-card { padding: 12px; }
+    .badge-scanner h1 { font-size: 26px; }
+    .badge-scanner button { font-size: 16px; min-height: 48px; }
+    .scanner-card, .scan-result-card { padding: 12px; min-width: 0; }
     .scanner-actions > button { flex: 1; }
   }
 
@@ -41382,9 +41384,13 @@ const appCss = `
     }
 
 
-    .hub-shell { grid-template-columns: 1fr; }
+    .hub-shell {
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+    }
 
     .sidebar {
+      min-width: 0;
       min-height: auto;
       padding: 14px;
     }
