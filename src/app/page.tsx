@@ -2850,8 +2850,6 @@ export default function Home() {
     useState<string | null>(null);
   const [quotePriceBrowserSearch, setQuotePriceBrowserSearch] =
     useState("");
-  const [bulkPriceImportRunning, setBulkPriceImportRunning] = useState(false);
-  const [bulkPriceImportResults, setBulkPriceImportResults] = useState<{ id: string; title: string; detail: string }[]>([]);
   const [priceListSearch, setPriceListSearch] =
     useState("");
   const [priceListLoading, setPriceListLoading] =
@@ -2867,8 +2865,6 @@ export default function Home() {
   const [savingPriceList, setSavingPriceList] =
     useState(false);
   const [uploadingPriceListPdf, setUploadingPriceListPdf] =
-    useState(false);
-  const [priceListAiImporting, setPriceListAiImporting] =
     useState(false);
   const [selectedPriceListItem, setSelectedPriceListItem] =
     useState<PriceListItem | null>(null);
@@ -14045,144 +14041,6 @@ export default function Home() {
     await loadPriceLists();
   }
 
-  async function importApprovedPriceListPdfs() {
-    if (bulkPriceImportRunning) return;
-    const approvedLists = priceLists.filter(list => list.active !== false && list.approved_for_pricing);
-    if (!approvedLists.length) return;
-
-    setBulkPriceImportRunning(true);
-    setBulkPriceImportResults([]);
-    try {
-      for (const list of approvedLists) {
-        let detail = "No PDF attached.";
-        if (list.file_path) {
-          setMessage(`Reading ${list.title}…`);
-          try {
-            const { ok, payload } = await libraryAiApi({
-              action: "ingest_price_list",
-              price_list_id: list.id,
-              only_if_empty: true,
-            });
-            if (!ok) detail = payload.error || "PDF import failed.";
-            else if (payload.status === "skipped") detail = payload.reason;
-            else detail = `Imported ${payload.imported_count} SKU rows.${payload.notes ? ` ${payload.notes}` : ""}`;
-          } catch (error) {
-            detail = error instanceof Error ? error.message : "PDF import failed.";
-          }
-        }
-        setBulkPriceImportResults(current => [...current, { id: list.id, title: list.title, detail }]);
-      }
-      await loadPriceLists();
-      if (selectedPriceList) await loadPriceListItems(selectedPriceList.id);
-      setMessage("Finished processing approved price lists. See the results below.");
-    } finally {
-      setBulkPriceImportRunning(false);
-    }
-  }
-
-  async function aiImportPriceListPdf() {
-    if (
-      !selectedPriceList ||
-      !selectedPriceList.file_path
-    ) {
-      window.alert(
-        "Upload the price-list PDF first."
-      );
-      return;
-    }
-
-    const approvedMessage =
-      selectedPriceList
-        .approved_for_pricing
-        ? " This document is currently Approved for Pricing, but AI import will not change that approval status."
-        : " AI import will NOT approve this document for pricing.";
-
-    const confirmed =
-      window.confirm(
-        `AI will read ${selectedPriceList.file_name || "this price-list PDF"} and replace this price list's current structured SKU/MSRP rows.${approvedMessage} Continue?`
-      );
-
-    if (!confirmed) return;
-
-    setPriceListAiImporting(true);
-    setMessage("");
-
-    try {
-      const result =
-        await libraryAiApi({
-          action:
-            "ingest_price_list",
-          price_list_id:
-            selectedPriceList.id,
-        });
-
-      if (!result.ok) {
-        const errorMessage =
-          result.payload?.error ||
-          "AI price-list import failed.";
-
-        if (
-          result.payload
-            ?.setup_required ===
-          "OPENAI_API_KEY"
-        ) {
-          window.alert(
-            "AI price-list importing is built and ready, but the OpenAI API key still needs to be added to Vercel during setup."
-          );
-        } else {
-          window.alert(
-            errorMessage
-          );
-        }
-
-        return;
-      }
-
-      await Promise.all([
-        loadPriceListItems(
-          selectedPriceList.id
-        ),
-        loadPriceLists(),
-      ]);
-
-      const count =
-        Number(
-          result.payload
-            ?.imported_count || 0
-        );
-
-      const confidence =
-        Number(
-          result.payload
-            ?.overall_confidence
-        );
-
-      setMessage(
-        `AI imported ${count} ${
-          count === 1
-            ? "price row"
-            : "price rows"
-        }${
-          Number.isFinite(
-            confidence
-          )
-            ? ` at ${Math.round(
-                confidence * 100
-              )}% document confidence`
-            : ""
-        }. Pricing approval was not changed.`
-      );
-    } catch (error) {
-      window.alert(
-        error instanceof Error
-          ? error.message
-          : "AI price-list import failed."
-      );
-    } finally {
-      setPriceListAiImporting(false);
-    }
-  }
-
   function openNewPriceListItem() {
     if (!selectedPriceList) return;
     setSelectedPriceListItem(null);
@@ -21581,29 +21439,6 @@ export default function Home() {
                   + New Price List
                 </button>
               </div>
-
-              {!showArchivedPriceLists && (
-                <section className="library-items-panel" aria-label="Import approved price-list PDFs">
-                  <div className="library-section-heading">
-                    <div>
-                      <strong>Import SKU rows from uploaded PDFs</strong>
-                      <span>Reads active, approved price lists that have no saved SKU rows.</span>
-                    </div>
-                    <button type="button" className="library-secondary-button"
-                      disabled={bulkPriceImportRunning || !priceLists.some(list => list.active !== false && list.approved_for_pricing && list.file_path)}
-                      onClick={importApprovedPriceListPdfs}>
-                      {bulkPriceImportRunning ? "Importing PDFs…" : "Import approved PDFs"}
-                    </button>
-                  </div>
-                  {bulkPriceImportResults.length > 0 && (
-                    <ul aria-live="polite">
-                      {bulkPriceImportResults.map(result => (
-                        <li key={result.id}><strong>{result.title}</strong> · {result.detail}</li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              )}
 
               <div className="library-stat-grid">
                 <MiniStat
@@ -32000,16 +31835,6 @@ export default function Home() {
                             }
                           >
                             View PDF
-                          </button>
-                          <button
-                            type="button"
-                            className="library-ai-import-button"
-                            disabled={priceListAiImporting}
-                            onClick={aiImportPriceListPdf}
-                          >
-                            {priceListAiImporting
-                              ? "AI Reading..."
-                              : "AI Import Pricing"}
                           </button>
                           <button
                             type="button"
