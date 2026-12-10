@@ -36,6 +36,7 @@ import StockPurchaseOrders from "./StockPurchaseOrders";
 import InventoryQrTag from "./InventoryQrTag";
 import InventoryCountPanel from "./InventoryCountPanel";
 import { type StockOrder, type StockOrderReceived } from "./stockOrders";
+import { canAccessInventory, stockStatus } from "./stockAvailability";
 import type { OwnerStockReceipt } from "./ownerInventory";
 import { type ExpenseAccount, type ExpenseAccountDraft, expenseKey } from "./financeAccounts";
 import { dashboardModeForProfile } from "./dashboardMode";
@@ -52,7 +53,7 @@ import {
   type ReactNode,
 } from "react";
 
-type View = "calendar" | "claims" | "dashboard" | "stock_orders" | "clients" | "scan" | "manufacturers" | "quotes" | "sales" | "purchase_orders" | "inventory" | "daily_cash" | "accounting" | "catalogs" | "price_lists" | "ai_finder" | "acknowledgements" | "reports" | "team" | "settings";
+type View = "calendar" | "claims" | "dashboard" | "stock_orders" | "clients" | "scan" | "manufacturers" | "quotes" | "sales" | "purchase_orders" | "inventory" | "check_stock" | "daily_cash" | "accounting" | "catalogs" | "price_lists" | "ai_finder" | "acknowledgements" | "reports" | "team" | "settings";
 type ClientMode = "view" | "edit" | "new";
 type ManufacturerMode = "view" | "edit" | "new";
 
@@ -2606,6 +2607,14 @@ export default function Home() {
   const [inventoryPendingPhoto,setInventoryPendingPhoto] = useState<File|null>(null);
   const [inventoryPhotoBusy,setInventoryPhotoBusy] = useState(false);
   const [inventorySearch, setInventorySearch] = useState("");
+  const [inventoryManufacturer, setInventoryManufacturer] = useState("");
+  const [inventoryOnHandOnly, setInventoryOnHandOnly] = useState(false);
+  const [stockAvailability, setStockAvailability] = useState<{
+    incoming: Record<string, number>;
+    receiptDates?: Record<string, string>;
+  } | null>(null);
+  const [stockAvailabilityError, setStockAvailabilityError] = useState("");
+  const [stockAvailabilityVersion, setStockAvailabilityVersion] = useState(0);
   const [inventoryLoading, setInventoryLoading] =
     useState(false);
   const [savingInventoryItem, setSavingInventoryItem] =
@@ -3513,19 +3522,23 @@ export default function Home() {
     }
 
     setInventoryLoading(true);
-
-    const { data, error } = await supabase
-      .from("inventory_items")
-      .select(inventoryItemColumns)
-      .order("name", { ascending: true });
-
-    if (error) {
-      setMessage(`Inventory error: ${error.message}`);
-      setInventoryLoading(false);
-      return;
+    const items: InventoryItem[] = [];
+    for (let start = 0; ; start += 1000) {
+      const { data, error } = await supabase
+        .from("inventory_items")
+        .select(inventoryItemColumns)
+        .order("name", { ascending: true }).order("id")
+        .range(start, start + 999);
+      if (error) {
+        setMessage(`Inventory error: ${error.message}`);
+        setInventoryLoading(false);
+        return;
+      }
+      const page = (data || []) as InventoryItem[];
+      items.push(...page);
+      if (page.length < 1000) break;
     }
-
-    setInventoryItems((data || []) as InventoryItem[]);
+    setInventoryItems(items);
     setInventoryLoading(false);
   }, [supabase, session?.user?.id]);
 
@@ -5152,29 +5165,47 @@ export default function Home() {
     return sale ? `#${sale.sale_number}` : "";
   }
 
+  const canManageInventory = canAccessInventory(profile, session?.user);
+  const inventoryView = view === "inventory" && canManageInventory;
+
+  useEffect(() => {
+    setStockAvailability(null);
+    setStockAvailabilityError("");
+    if ((view !== "check_stock" && !inventoryView) || !session?.access_token) return;
+
+    const controller = new AbortController();
+    void fetch(`/api/stock-orders?view=${view}`, {
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${session.access_token}` },
+      signal: controller.signal,
+    }).then(async (response) => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load stock availability.");
+      if (!controller.signal.aborted) setStockAvailability(data);
+    }).catch((error) => {
+      if (!controller.signal.aborted) {
+        setStockAvailabilityError(error instanceof Error ? error.message : "Could not load stock availability.");
+      }
+    });
+    return () => controller.abort();
+  }, [inventoryView, session?.access_token, stockAvailabilityVersion, view]);
+
   const filteredInventoryItems = useMemo(() => {
     const term = inventorySearch.trim().toLowerCase();
-
-    if (!term) return inventoryItems;
+    const manufacturerNames = new Map(manufacturers.map(entry => [entry.id, entry.name]));
 
     return inventoryItems.filter((item) => {
-      const manufacturer = manufacturers.find(
-        (entry) => entry.id === item.manufacturer_id
-      );
-
-      return [
+      if (!inventoryView && item.active === false) return false;
+      if (inventoryManufacturer && item.manufacturer_id !== inventoryManufacturer) return false;
+      if (inventoryOnHandOnly && numberOrZero(item.quantity_on_hand) <= 0) return false;
+      return !term || [
         item.sku,
         item.name,
         item.description,
-        item.location,
-        manufacturer?.name || "",
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(term);
+        manufacturerNames.get(item.manufacturer_id ?? ""),
+      ].filter(Boolean).join(" ").toLowerCase().includes(term);
     });
-  }, [inventoryItems, inventorySearch, manufacturers]);
+  }, [inventoryItems, inventoryManufacturer, inventoryOnHandOnly, inventorySearch, inventoryView, manufacturers]);
 
   const inventoryStats = useMemo(() => {
     const active = inventoryItems.filter(
@@ -5468,6 +5499,8 @@ export default function Home() {
     setManufacturerSearch("");
     setQuoteSearch("");
     setInventorySearch("");
+    setInventoryManufacturer("");
+    setInventoryOnHandOnly(false);
     setView("dashboard");
     setMessage("");
   }
@@ -12688,6 +12721,7 @@ export default function Home() {
       loadInventoryItemDetails(updated.id),
     ]);
 
+    setStockAvailabilityVersion(version => version + 1);
     setSavingInventoryAdjustment(false);
     setMessage(
       `${updated.name} inventory adjusted to ${after}.`
@@ -16439,8 +16473,14 @@ export default function Home() {
         (entry) => entry.id === row.entity_id
       );
 
-      if (item) {
+      if (item && canManageInventory) {
+        setView("inventory");
         await openInventoryItem(item);
+      } else if (item) {
+        setInventoryManufacturer("");
+        setInventoryOnHandOnly(false);
+        setInventorySearch(item.sku || item.name);
+        setView("check_stock");
       }
       return;
     }
@@ -18927,17 +18967,27 @@ export default function Home() {
               </button>
 
               <button
-                className={`nav-button ${
-                  view === "inventory" ? "active" : ""
-                }`}
-                onClick={() => {
-                  setView("inventory");
-                  setMessage("");
-                }}
+                className={`nav-button ${view === "check_stock" ? "active" : ""}`}
+                onClick={() => { setView("check_stock"); setMessage(""); }}
               >
                 <span>◇</span>
-                Inventory
+                Check Stock
               </button>
+
+              {canManageInventory && (
+                <button
+                  className={`nav-button ${
+                    view === "inventory" ? "active" : ""
+                  }`}
+                  onClick={() => {
+                    setView("inventory");
+                    setMessage("");
+                  }}
+                >
+                  <span>◇</span>
+                  Inventory
+                </button>
+              )}
 
               <button
                 className={`nav-button ${
@@ -19062,6 +19112,8 @@ export default function Home() {
                   ? "Stock Purchase Orders"
                   : view === "inventory"
                   ? "Inventory"
+                  : view === "check_stock"
+                  ? "Check Stock"
                   : view === "daily_cash"
                   ? "Daily Cash"
                   : view === "accounting"
@@ -19129,67 +19181,62 @@ export default function Home() {
             </div>
           )}
 
-          {view === "inventory" && (
+          {(inventoryView || view === "check_stock") && (
             <section>
               <div className="page-heading inventory-page-heading">
                 <div>
-                  <div className="section-eyebrow">
-                    STOCK & SHOWROOM CONTROL
+                  <h1>{inventoryView ? "Inventory" : "Check Stock"}</h1>
+                </div>
+
+                {inventoryView && (
+                  <div className="inventory-page-actions">
+                    {canManageStockOrders && <button className="inventory-export-button" onClick={()=>setView("stock_orders")}>Stock Purchase Orders →</button>}
+                    <label
+                      className={`inventory-import-button ${
+                        importingInventory ? "disabled" : ""
+                      }`}
+                    >
+                      <input
+                        type="file"
+                        accept=".csv,text/csv"
+                        disabled={importingInventory}
+                        onChange={async (event) => {
+                          const file =
+                            event.target.files?.[0];
+                          event.currentTarget.value = "";
+                          if (file) {
+                            await importInventoryCsv(file);
+                          }
+                        }}
+                      />
+                      {importingInventory
+                        ? "Importing..."
+                        : "Import CSV"}
+                    </label>
+
+                    <button className="inventory-export-button" onClick={()=>setShowInventoryCount(v=>!v)}>
+                      {showInventoryCount?"Close Inventory Count":"QR Inventory Count / Reconcile"}
+                    </button>
+                    <button
+                      className="inventory-export-button"
+                      onClick={exportInventoryCsv}
+                      disabled={inventoryItems.length === 0}
+                    >
+                      Export CSV
+                    </button>
+
+                    <button
+                      className="page-primary"
+                      onClick={openNewInventoryItem}
+                    >
+                      + New Inventory Item
+                    </button>
                   </div>
-                  <h1>Inventory</h1>
-                  <p>
-                    Track showroom and stock merchandise, locations,
-                    costs, scan codes, tags and quantity history.
-                  </p>
-                </div>
-
-                <div className="inventory-page-actions">
-                  {canManageStockOrders && <button className="inventory-export-button" onClick={()=>setView("stock_orders")}>Stock Purchase Orders →</button>}
-                  <label
-                    className={`inventory-import-button ${
-                      importingInventory ? "disabled" : ""
-                    }`}
-                  >
-                    <input
-                      type="file"
-                      accept=".csv,text/csv"
-                      disabled={importingInventory}
-                      onChange={async (event) => {
-                        const file =
-                          event.target.files?.[0];
-                        event.currentTarget.value = "";
-                        if (file) {
-                          await importInventoryCsv(file);
-                        }
-                      }}
-                    />
-                    {importingInventory
-                      ? "Importing..."
-                      : "Import CSV"}
-                  </label>
-
-                  <button className="inventory-export-button" onClick={()=>setShowInventoryCount(v=>!v)}>
-                    {showInventoryCount?"Close Inventory Count":"QR Inventory Count / Reconcile"}
-                  </button>
-                  <button
-                    className="inventory-export-button"
-                    onClick={exportInventoryCsv}
-                    disabled={inventoryItems.length === 0}
-                  >
-                    Export CSV
-                  </button>
-
-                  <button
-                    className="page-primary"
-                    onClick={openNewInventoryItem}
-                  >
-                    + New Inventory Item
-                  </button>
-                </div>
+                )}
               </div>
 
-              {showInventoryCount && <InventoryCountPanel supabase={supabase} items={inventoryItems}/>}
-              <div className="inventory-stat-grid">
+              {inventoryView && showInventoryCount && <InventoryCountPanel supabase={supabase} items={inventoryItems}/>}
+              {inventoryView && <div className="inventory-stat-grid">
                 <MiniStat
                   label="ITEM RECORDS"
                   value={inventoryStats.total.toString()}
@@ -19210,13 +19257,14 @@ export default function Home() {
                   label="RETAIL VALUE"
                   value={money(inventoryStats.retailValue)}
                 />
-              </div>
+              </div>}
 
               <div className="search-card">
                 <div className="search-icon">⌕</div>
                 <input
                   type="search"
-                  placeholder="Search SKU, item, manufacturer, description or location..."
+                  aria-label="Search stock"
+                  placeholder="Search SKU, item, manufacturer or description..."
                   value={inventorySearch}
                   onChange={(event) =>
                     setInventorySearch(event.target.value)
@@ -19232,90 +19280,89 @@ export default function Home() {
                 )}
               </div>
 
+              <div className="stock-filters">
+                <label>
+                  Manufacturer
+                  <select value={inventoryManufacturer} onChange={event => setInventoryManufacturer(event.target.value)}>
+                    <option value="">All manufacturers</option>
+                    {manufacturers.map(manufacturer => (
+                      <option key={manufacturer.id} value={manufacturer.id}>{manufacturer.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <input type="checkbox" checked={inventoryOnHandOnly}
+                    onChange={event => setInventoryOnHandOnly(event.target.checked)} />
+                  On hand only
+                </label>
+              </div>
+              {stockAvailabilityError && (
+                <div className="notice" role="status">
+                  <span>{stockAvailabilityError}</span>
+                  <button onClick={() => setStockAvailabilityVersion(version => version + 1)}>Retry</button>
+                </div>
+              )}
               <div className="client-result-bar">
-                <span>
-                  {filteredInventoryItems.length}{" "}
-                  {filteredInventoryItems.length === 1
-                    ? "inventory item"
-                    : "inventory items"}
-                </span>
+                <span>{filteredInventoryItems.length} {filteredInventoryItems.length === 1 ? "item" : "items"}</span>
               </div>
 
               <section className="client-list-panel">
                 {inventoryLoading ? (
-                  <div className="empty-state">
-                    Loading inventory...
-                  </div>
+                  <div className="empty-state">Loading stock…</div>
                 ) : filteredInventoryItems.length === 0 ? (
-                  <div className="empty-state">
-                    <div className="empty-icon">◇</div>
-                    <strong>No inventory items yet</strong>
-                    <span>
-                      Add an item manually or import a CSV.
-                    </span>
-                  </div>
+                  <div className="empty-state"><strong>No items match your filters</strong></div>
                 ) : (
-                  <div className="inventory-list">
+                  <div className={`inventory-list ${inventoryView ? "" : "check-stock-list"}`}>
                     <div className="inventory-list-header">
                       <span>ITEM</span>
                       <span>MANUFACTURER</span>
-                      <span>LOCATION</span>
-                      <span>ON HAND</span>
-                      <span>COST</span>
-                      <span>MSRP</span>
+                      <span>STOCK STATUS</span>
+                      {inventoryView && <><span>UNIT COST</span><span>LAST RECEIVED</span><span>MSRP</span></>}
                     </div>
 
-                    {filteredInventoryItems.map((item) => (
-                      <button
-                        className="inventory-row"
-                        key={item.id}
-                        onClick={() => openInventoryItem(item)}
-                      >
-                        <div className="inventory-row-main">
-                          <strong>{item.name}</strong>
-                          <span>
-                            {item.sku || "No SKU"}
-                            {item.active === false
-                              ? " • Inactive"
-                              : ""}
-                          </span>
-                        </div>
-                        <div>
-                          {inventoryManufacturerName(
-                            item.manufacturer_id
-                          )}
-                        </div>
-                        <div>{item.location || "—"}</div>
-                        <div
-                          className={`inventory-qty ${
-                            numberOrZero(item.quantity_on_hand) <= 0
-                              ? "zero"
-                              : ""
-                          }`}
-                        >
-                          {numberOrZero(
-                            item.quantity_on_hand
-                          ).toLocaleString()}
-                        </div>
-                        <div>
-                          {money(numberOrZero(item.unit_cost))}
-                        </div>
-                        <div>
-                          {money(numberOrZero(item.msrp))}
-                        </div>
-                      </button>
-                    ))}
+                    {filteredInventoryItems.map(item => {
+                      const onHand = numberOrZero(item.quantity_on_hand);
+                      const onOrder = stockAvailability?.incoming[item.id] ?? 0;
+                      const received = inventoryView ? stockAvailability?.receiptDates?.[item.id] : undefined;
+                      const status = onHand > 0 || stockAvailability
+                        ? stockStatus(onHand, onOrder)
+                        : stockAvailabilityError ? "Unavailable" : "Checking…";
+                      const row = (
+                        <>
+                          <div className="inventory-row-main">
+                            <strong>{item.name}</strong>
+                            <span>{item.sku || "No SKU"}{item.active === false ? " • Inactive" : ""}</span>
+                          </div>
+                          <div>{inventoryManufacturerName(item.manufacturer_id)}</div>
+                          <div>
+                            <strong>{status}</strong>
+                            {onHand > 0 && <span> · {onHand.toLocaleString()}</span>}
+                            {onOrder > 0 && <span> · {onOrder.toLocaleString()}{onHand > 0 ? " on order" : ""}</span>}
+                          </div>
+                          {inventoryView && <>
+                            <div>{money(numberOrZero(item.unit_cost))}</div>
+                            <div>{received ? new Date(received).toLocaleDateString("en-US", { timeZone: "America/Chicago" }) : "—"}</div>
+                            <div>{money(numberOrZero(item.msrp))}</div>
+                          </>}
+                        </>
+                      );
+                      return inventoryView ? (
+                        <button className="inventory-row" key={item.id} onClick={() => openInventoryItem(item)}>
+                          {row}
+                        </button>
+                      ) : <div className="inventory-row" key={item.id}>{row}</div>;
+                    })}
                   </div>
                 )}
               </section>
 
-              <div className="inventory-csv-note">
+              {inventoryView && <div className="inventory-csv-note">
                 <strong>CSV columns:</strong>
                 <span>
                   sku, name, manufacturer, description, location,
                   quantity_on_hand, unit_cost, msrp, active
                 </span>
-              </div>
+              </div>}
             </section>
           )}
 
@@ -21627,7 +21674,7 @@ export default function Home() {
                 onSales={() => { setView("sales"); setRecordScope("all"); setScopeSalespersonId(""); }}
                 onQuotes={() => { setView("quotes"); setRecordScope("all"); setScopeSalespersonId(""); }}
                 onPurchases={() => { setView("purchase_orders"); setRecordScope("all"); setScopeSalespersonId(""); }}
-                onInventory={() => setView("inventory")}
+                onInventory={() => setView(canManageInventory ? "inventory" : "check_stock")}
                 onStockOrders={() => {setOpeningStockOrderId(null);setView("stock_orders");}}
                 onStockOrder={id => {setOpeningStockOrderId(id);setView("stock_orders");}}
                 onPurchaseOrder={id => { const order = purchaseOrders.find(po => po.id === id); if (order) { setView("purchase_orders"); void openPurchaseOrder(order); } }}
@@ -28044,7 +28091,7 @@ export default function Home() {
         )}
 
 
-      {inventoryModalOpen && (
+      {canManageInventory && inventoryModalOpen && (
         <div
           className="modal-backdrop"
           onMouseDown={(event) => {
@@ -28128,19 +28175,6 @@ export default function Home() {
                         </option>
                       ))}
                     </select>
-                  </FormField>
-
-                  <FormField label="Location">
-                    <input
-                      value={inventoryForm.location}
-                      onChange={(event) =>
-                        updateInventoryForm(
-                          "location",
-                          event.target.value
-                        )
-                      }
-                      placeholder="Showroom, warehouse, rack..."
-                    />
                   </FormField>
 
                   <FormField label="Unit Cost">
@@ -28313,8 +28347,10 @@ export default function Home() {
                     )}
                   />
                   <DetailField
-                    label="Location"
-                    value={selectedInventoryItem.location}
+                    label="Last Received"
+                    value={stockAvailability?.receiptDates?.[selectedInventoryItem.id]
+                      ? new Date(stockAvailability.receiptDates[selectedInventoryItem.id]).toLocaleDateString("en-US", { timeZone: "America/Chicago" })
+                      : "—"}
                   />
                   <DetailField
                     label="On Hand"
@@ -35471,15 +35507,31 @@ const appCss = `
   .inventory-list-header,
   .inventory-row {
     display: grid;
-    grid-template-columns:
-      minmax(220px,1.6fr)
-      minmax(140px,1fr)
-      minmax(110px,.8fr)
-      80px
-      90px
-      90px;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.15fr) repeat(3, minmax(0, .72fr));
     gap: 12px;
     align-items: center;
+  }
+
+  .check-stock-list .inventory-list-header,
+  .check-stock-list .inventory-row {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.15fr);
+  }
+
+  .stock-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    margin: 12px 0;
+  }
+
+  .stock-filters label {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .stock-filters select {
+    max-width: min(260px, 60vw);
   }
 
   .inventory-list-header {
@@ -35524,22 +35576,6 @@ const appCss = `
     margin-top: 3px;
     color: #8b979f;
     font-size: 8px;
-  }
-
-  .inventory-qty {
-    display: inline-flex;
-    justify-content: center;
-    min-width: 40px;
-    border-radius: 999px;
-    padding: 5px 7px;
-    background: #edf7f2;
-    color: #326652;
-    font-weight: 900;
-  }
-
-  .inventory-qty.zero {
-    background: #fff0ef;
-    color: #9a4c47;
   }
 
   .inventory-csv-note {

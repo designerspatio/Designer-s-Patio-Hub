@@ -6,6 +6,9 @@ import {
   type StockOrderInput, type StockOrderReceived, type StockReceiptInput
 } from "../../stockOrders";
 
+import { canAccessInventory, incomingStockByItem } from "../../stockAvailability";
+import { hubContext, HttpError as HubHttpError } from "../hubContext";
+
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 const BUCKET="hub-stock-purchase-orders";
@@ -233,14 +236,51 @@ async function receive(admin:SupabaseClient,bucket:Store,body:{
   await bucket.remove([lock]);
  }
 }
+async function latestInventoryReceipts(admin: SupabaseClient) {
+ const receipts: Record<string, string> = {};
+ for (let start = 0; ; start += 1000) {
+  const {data, error} = await admin.from("inventory_movements")
+   .select("inventory_item_id,created_at")
+   .in("movement_type", ["Received", "Receipt", "Purchase Order Received", "Stock Received"])
+   .gt("quantity_change", 0)
+   .order("created_at", {ascending: false}).order("id")
+   .range(start, start + 999);
+  if (error) throw new HttpError("Could not load inventory receipt dates.", 503);
+  for (const row of data ?? []) receipts[row.inventory_item_id] ??= row.created_at;
+  if ((data?.length ?? 0) < 1000) return receipts;
+ }
+}
+
 export async function GET(request:Request) {
  try {
+  const view = new URL(request.url).searchParams.get("view");
+  if (view === "check_stock" || view === "inventory") {
+   const {admin, profile, user} = await hubContext(request, {
+    signIn: "Sign in to check stock.",
+    storage: "Stock availability is unavailable.",
+    forbidden: "An active Hub account is required.",
+   });
+   if (view === "inventory" && !canAccessInventory(profile, user)) {
+    throw new HttpError("Inventory is limited to authorized accounts.", 403);
+   }
+   const bucket = admin.storage.from(BUCKET);
+   const {data: bucketInfo, error} = await admin.storage.getBucket(BUCKET);
+   if (error && !missing(error)) throw new HttpError("Could not check incoming stock.", 503);
+   const [saved, received, receiptDates] = await Promise.all([
+    bucketInfo ? catalog(bucket) : {orders: []},
+    bucketInfo ? readReceipts(admin) : {},
+    view === "inventory" ? latestInventoryReceipts(admin) : undefined,
+   ]);
+   return response({incoming: incomingStockByItem(saved.orders, received), receiptDates});
+  }
   const {admin}=await authenticated(request);
   const bucket=await store(admin);
   const saved=await catalog(bucket);
   const received=await readReceipts(admin);
   return response({version:saved.version,orders:saved.orders,received});
- } catch(error){return safeMessage(error);}
+ } catch(error){
+  return error instanceof HubHttpError ? response({error:error.message},error.status) : safeMessage(error);
+ }
 }
 export async function POST(request:Request) {
  try{
