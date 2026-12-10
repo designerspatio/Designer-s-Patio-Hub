@@ -825,7 +825,8 @@ async function ingestCatalog(
 async function ingestPriceList(
   priceListId: string,
   userId: string,
-  accessToken: string
+  accessToken: string,
+  onlyIfEmpty = false
 ) {
   const admin = authorizedSupabase(accessToken);
 
@@ -851,6 +852,20 @@ async function ingestPriceList(
       ),
       { status: 404 }
     );
+  }
+
+  async function hasPricingRows() {
+    const { data, error } = await admin.from("price_list_items")
+      .select("id").eq("price_list_id", priceList.id).limit(1);
+    if (error) throw new Error(`Could not check existing pricing rows: ${error.message}`);
+    return Boolean(data?.length);
+  }
+
+  if (onlyIfEmpty) {
+    if (!priceList.active || !priceList.approved_for_pricing) {
+      throw Object.assign(new Error("This list is no longer active and approved."), { status: 409 });
+    }
+    if (await hasPricingRows()) return { status: "skipped", reason: "Already has SKU rows." };
   }
 
   if (!priceList.file_path) {
@@ -1002,26 +1017,32 @@ async function ingestPriceList(
     );
   }
 
-  const { error: deleteError } =
-    await admin
-      .from("price_list_items")
-      .delete()
-      .eq(
-        "price_list_id",
-        priceList.id
-      );
+  if (onlyIfEmpty) {
+    if (await hasPricingRows()) return { status: "skipped", reason: "SKU rows were added during import." };
+    const { error } = await admin.from("price_list_items").insert(rows);
+    if (error) throw new Error(`Could not save pricing rows: ${error.message}`);
+  } else {
+    const { error: deleteError } =
+      await admin
+        .from("price_list_items")
+        .delete()
+        .eq(
+          "price_list_id",
+          priceList.id
+        );
 
-  if (deleteError) {
-    throw new Error(
-      `The PDF was read, but old structured pricing rows could not be replaced: ${deleteError.message}`
+    if (deleteError) {
+      throw new Error(
+        `The PDF was read, but old structured pricing rows could not be replaced: ${deleteError.message}`
+      );
+    }
+
+    await insertInChunks(
+      "price_list_items",
+      rows,
+      admin
     );
   }
-
-  await insertInChunks(
-    "price_list_items",
-    rows,
-    admin
-  );
 
   // Deliberately do NOT alter approved_for_pricing.
   await admin
@@ -1805,7 +1826,8 @@ export async function POST(
         await ingestPriceList(
           priceListId,
           auth.user.id,
-          auth.accessToken
+          auth.accessToken,
+          body?.only_if_empty === true
         )
       );
     }
