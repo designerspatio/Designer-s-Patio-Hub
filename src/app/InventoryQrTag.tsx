@@ -1,7 +1,7 @@
 "use client";
 
 import {QRCodeSVG} from "qrcode.react";
-import {useState} from "react";
+import {useRef,useState} from "react";
 import {DP_PDF_LOGO_DATA_URL} from "./PdfBranding";
 
 export type QrItem={id:string;name:string;sku?:string|null;msrp:number;dimensions?:string|null;quantity_on_hand?:number};
@@ -9,8 +9,9 @@ export const publicInventoryUrl=(id:string)=>`https://designer-s-patio-hub.verce
 
 export default function InventoryQrTag({item}:{item:QrItem}) {
  const [copies,setCopies]=useState(Math.max(1,Math.min(200,Math.floor(item.quantity_on_hand||1))));
+ const tagRef=useRef<HTMLDivElement>(null);
  const print=()=>{
-   const src=document.querySelector<HTMLElement>(`[data-qr-item="${item.id}"]`);
+   const src=tagRef.current;
    if(!src)return;
    const printable=src.cloneNode(true) as HTMLElement;
    const win=window.open("","_blank","width=520,height=680");
@@ -27,7 +28,7 @@ export default function InventoryQrTag({item}:{item:QrItem}) {
    win.focus();win.setTimeout(()=>win.print(),250);
  };
  return <div style={{display:"grid",gap:10,justifyItems:"start"}}>
-   <div className="tag" data-qr-item={item.id} style={{display:"flex",flexDirection:"column",alignItems:"center",gap:8,border:"1px solid #d5e1eb",borderRadius:9,padding:12,background:"white",color:"#14233c",width:230}}>
+   <div className="tag" ref={tagRef} style={{display:"flex",flexDirection:"column",alignItems:"center",gap:8,border:"1px solid #d5e1eb",borderRadius:9,padding:12,background:"white",color:"#14233c",width:230}}>
       <img src={DP_PDF_LOGO_DATA_URL} alt="Designer's Patio" style={{maxWidth:180,maxHeight:75,objectFit:"contain"}}/>
       <QRCodeSVG value={publicInventoryUrl(item.id)} size={150} marginSize={2} level="M" />
       <div className="item" style={{fontWeight:700,textAlign:"center"}}>{item.name}</div>

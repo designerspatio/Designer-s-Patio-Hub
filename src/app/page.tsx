@@ -2607,6 +2607,7 @@ export default function Home() {
   const [inventoryPendingPhoto,setInventoryPendingPhoto] = useState<File|null>(null);
   const [inventoryPhotoBusy,setInventoryPhotoBusy] = useState(false);
   const [inventorySearch, setInventorySearch] = useState("");
+  const [checkStockTagId, setCheckStockTagId] = useState<string | null>(null);
   const [inventoryManufacturer, setInventoryManufacturer] = useState("");
   const [inventoryOnHandOnly, setInventoryOnHandOnly] = useState(false);
   const [stockAvailability, setStockAvailability] = useState<{
@@ -5499,6 +5500,7 @@ export default function Home() {
     setManufacturerSearch("");
     setQuoteSearch("");
     setInventorySearch("");
+    setCheckStockTagId(null);
     setInventoryManufacturer("");
     setInventoryOnHandOnly(false);
     setView("dashboard");
@@ -19317,7 +19319,9 @@ export default function Home() {
                       <span>ITEM</span>
                       <span>MANUFACTURER</span>
                       <span>STOCK STATUS</span>
-                      {inventoryView && <><span>UNIT COST</span><span>LAST RECEIVED</span><span>MSRP</span></>}
+                      {inventoryView && <><span>UNIT COST</span><span>LAST RECEIVED</span></>}
+                      <span>MSRP</span>
+                      {!inventoryView && <span>QR TAG</span>}
                     </div>
 
                     {filteredInventoryItems.map(item => {
@@ -19329,9 +19333,16 @@ export default function Home() {
                         : stockAvailabilityError ? "Unavailable" : "Checking…";
                       const row = (
                         <>
-                          <div className="inventory-row-main">
-                            <strong>{item.name}</strong>
-                            <span>{item.sku || "No SKU"}{item.active === false ? " • Inactive" : ""}</span>
+                          <div className="inventory-row-main stock-item-cell">
+                            {!inventoryView && item.image_url && (
+                              <a href={item.image_url} target="_blank" rel="noopener noreferrer" aria-label={`View photo of ${item.name}`}>
+                                <img src={item.image_url} alt={item.name} loading="lazy" />
+                              </a>
+                            )}
+                            <div>
+                              <strong>{item.name}</strong>
+                              <span>{item.sku || "No SKU"}{item.active === false ? " • Inactive" : ""}</span>
+                            </div>
                           </div>
                           <div>{inventoryManufacturerName(item.manufacturer_id)}</div>
                           <div>
@@ -19342,15 +19353,31 @@ export default function Home() {
                           {inventoryView && <>
                             <div>{money(numberOrZero(item.unit_cost))}</div>
                             <div>{received ? new Date(received).toLocaleDateString("en-US", { timeZone: "America/Chicago" }) : "—"}</div>
-                            <div>{money(numberOrZero(item.msrp))}</div>
                           </>}
+                          <div>{money(numberOrZero(item.msrp))}</div>
                         </>
                       );
                       return inventoryView ? (
                         <button className="inventory-row" key={item.id} onClick={() => openInventoryItem(item)}>
                           {row}
                         </button>
-                      ) : <div className="inventory-row" key={item.id}>{row}</div>;
+                      ) : (
+                        <div className="check-stock-item" key={item.id}>
+                          <div className="inventory-row">
+                            {row}
+                            <button type="button" className="inventory-export-button"
+                              aria-expanded={checkStockTagId === item.id}
+                              onClick={() => setCheckStockTagId(checkStockTagId === item.id ? null : item.id)}>
+                              {checkStockTagId === item.id ? "Hide tag" : "View tag"}
+                            </button>
+                          </div>
+                          {checkStockTagId === item.id && (
+                            <div className="check-stock-tag">
+                              <InventoryQrTag item={item} />
+                            </div>
+                          )}
+                        </div>
+                      );
                     })}
                   </div>
                 )}
@@ -35514,7 +35541,35 @@ const appCss = `
 
   .check-stock-list .inventory-list-header,
   .check-stock-list .inventory-row {
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.15fr);
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, .65fr) auto;
+  }
+
+  .check-stock-item + .check-stock-item {
+    border-top: 1px solid #e8edf0;
+  }
+
+  .stock-item-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .stock-item-cell > div {
+    min-width: 0;
+  }
+
+  .stock-item-cell img {
+    display: block;
+    width: 44px;
+    height: 44px;
+    object-fit: contain;
+    border: 1px solid #e8edf0;
+    border-radius: 6px;
+  }
+
+  .check-stock-tag {
+    padding: 12px 14px;
+    background: #f8fafb;
   }
 
   .stock-filters {
