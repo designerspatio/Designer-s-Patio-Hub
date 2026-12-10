@@ -2897,6 +2897,8 @@ export default function Home() {
   const [scanMatch, setScanMatch] = useState<Client | null>(null);
   const [scanStatus, setScanStatus] = useState("");
   const [scannerActive, setScannerActive] = useState(false);
+  const [scannerStarting, setScannerStarting] = useState(false);
+  const scannerResultRef = useRef<HTMLElement>(null);
   const scannerInputRef = useRef<HTMLTextAreaElement>(null);
   const scannerVideoRef = useRef<HTMLVideoElement | null>(null);
   const scannerStreamRef = useRef<MediaStream | null>(null);
@@ -18498,14 +18500,14 @@ export default function Home() {
           : "New badge. Review the details and create the client."
       );
       stopBadgeScanner();
-      scannerInputRef.current?.focus();
+      window.requestAnimationFrame(() => scannerResultRef.current?.focus());
     } catch (error) {
       setScanResult(null);
       setScanMatch(null);
       setScanStatus(
         error instanceof Error ? error.message : "Could not read this badge."
       );
-      scannerInputRef.current?.select();
+      if (!scannerStreamRef.current) scannerInputRef.current?.select();
     }
   }
 
@@ -18519,11 +18521,14 @@ export default function Home() {
     scannerStreamRef.current = null;
     if (scannerVideoRef.current) scannerVideoRef.current.srcObject = null;
     setScannerActive(false);
+    setScannerStarting(false);
   }
 
   async function startBadgeScanner() {
     const request = ++scannerRequestRef.current;
     setScanStatus("");
+    setScanResult(null);
+    setScanMatch(null);
     const BarcodeDetectorClass = (
       window as unknown as {
         BarcodeDetector?: new (options: { formats: string[] }) => {
@@ -18539,9 +18544,10 @@ export default function Home() {
       return;
     }
 
+    setScannerStarting(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" } },
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       });
       if (request !== scannerRequestRef.current) {
@@ -18549,6 +18555,7 @@ export default function Home() {
         return;
       }
       scannerStreamRef.current = stream;
+      setScannerStarting(false);
       setScannerActive(true);
 
       const video = scannerVideoRef.current;
@@ -18810,7 +18817,7 @@ export default function Home() {
     <>
       <style>{appCss}</style>
 
-      <div className="hub-shell">
+      <div className={`hub-shell ${view === "scan" ? "hub-shell-scanning" : ""}`}>
         <aside className="sidebar">
           <div className="brand-area">
             <img className="brand-logo" src="/designers-patio-monogram.png" alt="" />
@@ -21745,91 +21752,34 @@ export default function Home() {
           {view === "claims" && warrantyDashboard}
 
           {view === "scan" && (
-            <section>
-              <div className="page-heading">
-                <div>
-                  <div className="section-eyebrow">DMC BADGE INTAKE</div>
-                  <h1>Scan Client Badge</h1>
-                  <p>
-                    Scan a DMC QR badge, recognize returning clients, and assign
-                    new contacts before starting a quote.
-                  </p>
+            <section className="badge-scanner">
+              <button type="button" className="scanner-back modal-secondary"
+                onClick={() => setView("dashboard")}>← Hub dashboard</button>
+              <h1>Scan Client Badge</h1>
+
+              <section className="scanner-card" aria-label="Badge camera">
+                <div className="scanner-actions">
+                  <button
+                    type="button"
+                    className={scannerActive || scannerStarting ? "modal-secondary" : "new-client-button"}
+                    onClick={scannerActive || scannerStarting ? stopBadgeScanner : startBadgeScanner}
+                  >
+                    {scannerStarting ? "Cancel camera" : scannerActive ? "Stop camera" : scanResult ? "Scan another badge" : "Start camera"}
+                  </button>
                 </div>
-              </div>
-
-              <div className="scanner-grid">
-                <section className="scanner-card">
-                  <div className="panel-eyebrow">CAMERA</div>
-                  <h2>{scannerActive ? "Point at the badge QR" : "Ready to scan"}</h2>
-                  <div className={`scanner-video-shell ${scannerActive ? "active" : ""}`}>
-                    <video ref={scannerVideoRef} muted playsInline />
-                    {!scannerActive && <div className="scanner-placeholder">▣</div>}
-                  </div>
-                  <div className="scanner-actions">
-                    <button
-                      className="new-client-button"
-                      onClick={scannerActive ? stopBadgeScanner : startBadgeScanner}
-                    >
-                      {scannerActive ? "Stop Camera" : "Start Camera"}
-                    </button>
-                  </div>
-                  <p className="scanner-help">
-                    The camera reads automatically when the full QR code is in view. For a handheld scanner,
-                    scan into Badge value and press Enter if the scanner does not submit automatically.
-                  </p>
-                </section>
-
-                <section className="scanner-card">
-                  <div className="panel-eyebrow">SCANNER / MANUAL FALLBACK</div>
-                  <h2>Badge value</h2>
-                  <textarea
-                    className="scanner-input"
-                    ref={scannerInputRef}
-                    aria-label="Badge value"
-                    autoFocus
-                    onFocus={(event) => event.currentTarget.select()}
-                    value={scanValue}
-                    onChange={(event) => setScanValue(event.target.value)}
-                    onKeyDown={(event) => {
-                      const value = event.currentTarget.value;
-                      if (event.key === "Enter" && value.trim()) {
-                        event.preventDefault();
-                        processBadgeValue(value);
-                      }
-                    }}
-                    placeholder="Paste the ^-separated DMC badge value here..."
-                  />
-                  <div className="scanner-actions">
-                    <button
-                      className="new-client-button"
-                      disabled={!scanValue.trim()}
-                      onClick={() => processBadgeValue(scanValue)}
-                    >
-                      Read Badge
-                    </button>
-                    <button
-                      className="modal-secondary"
-                      onClick={() => {
-                        setScanValue("");
-                        setScanResult(null);
-                        setScanMatch(null);
-                        setScanStatus("");
-                        scannerInputRef.current?.focus();
-                      }}
-                    >
-                      Clear
-                    </button>
-                  </div>
-                  {scanStatus && (
-                    <div className={`scan-status ${scanMatch ? "matched" : ""}`}>
-                      {scanStatus}
-                    </div>
-                  )}
-                </section>
-              </div>
+                {scannerStarting && <p className="scanner-help" role="status">Opening the camera. Allow access if prompted.</p>}
+                <div className={`scanner-video-shell ${scannerActive ? "active" : ""}`}>
+                  <video ref={scannerVideoRef} muted playsInline aria-label="Live badge camera preview" />
+                  <div className="scanner-guide" aria-hidden="true" />
+                </div>
+                {!scannerStarting && !scanResult && (
+                  <p className="scanner-help">Fit the full QR code inside the guide. The Hub reads it automatically.</p>
+                )}
+                {scanStatus && !scanResult && <div className="scan-status" role="status">{scanStatus}</div>}
+              </section>
 
               {scanResult && (
-                <section className="scan-result-card">
+                <section className="scan-result-card" ref={scannerResultRef} tabIndex={-1} aria-label="Badge scan result">
                   <div className="scan-result-heading">
                     <div>
                       <div className="panel-eyebrow">
@@ -21877,6 +21827,34 @@ export default function Home() {
                   )}
                 </section>
               )}
+              <details className="scanner-card scanner-manual">
+                <summary>Enter badge value manually</summary>
+                <label className="scanner-help" htmlFor="manual-badge-value">
+                  Paste the badge value or use a handheld scanner. Press Enter or tap Read Badge.
+                </label>
+                <textarea
+                  id="manual-badge-value"
+                  className="scanner-input"
+                  ref={scannerInputRef}
+                  value={scanValue}
+                  onChange={(event) => setScanValue(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && event.currentTarget.value.trim()) {
+                      event.preventDefault();
+                      processBadgeValue(event.currentTarget.value);
+                    }
+                  }}
+                />
+                <div className="scanner-actions">
+                  <button type="button" className="new-client-button" disabled={!scanValue.trim()}
+                    onClick={() => processBadgeValue(scanValue)}>Read Badge</button>
+                  <button type="button" className="modal-secondary" onClick={() => {
+                    setScanValue("");
+                    setScanStatus("");
+                    scannerInputRef.current?.focus();
+                  }}>Clear</button>
+                </div>
+              </details>
             </section>
           )}
 
@@ -40852,7 +40830,7 @@ const appCss = `
     line-height: 1.45;
   }
 
-  .scanner-grid, .settings-grid {
+  .settings-grid {
     display: grid;
     grid-template-columns: repeat(2,minmax(0,1fr));
     gap: 18px;
@@ -40860,66 +40838,110 @@ const appCss = `
 
   .scanner-card, .scan-result-card, .settings-card {
     border: 1px solid #dbe5ea;
-    border-radius: 20px;
-    padding: 22px;
+    border-radius: 16px;
+    padding: 16px;
     background: white;
     box-shadow: 0 10px 30px rgba(24,58,82,.06);
   }
 
-  .scanner-card h2, .scan-result-card h2, .settings-card h2 {
-    margin: 5px 0 8px;
-    color: #173a59;
+  .settings-card { border-radius: 20px; padding: 22px; }
+
+  .badge-scanner {
+    display: grid;
+    gap: 14px;
+    max-width: 640px;
+    margin-inline: auto;
   }
 
-  .scanner-video-shell {
-    min-height: 290px;
+  .badge-scanner h1 { margin: 0; font-size: 26px; }
+  .scan-result-card h2, .settings-card h2 { margin: 5px 0 8px; color: #173a59; }
+  .scan-result-card h2, .scan-result-card .detail-field strong { overflow-wrap: anywhere; }
+  .scan-result-card .detail-field span { font-size: 12px; }
+  .scan-result-card .detail-field strong { font-size: 15px; }
+  .scan-result-card .scan-assignment-note { font-size: 14px; }
+  .scanner-back { display: none; }
+
+  .scanner-video-shell { display: none; }
+  .scanner-video-shell.active {
     display: grid;
+    position: relative;
     place-items: center;
     overflow: hidden;
-    border: 2px dashed #bfd0d9;
-    border-radius: 17px;
-    background: linear-gradient(145deg,#edf4f8,#f9fbfc);
+    height: clamp(240px, 55svh, 460px);
+    margin-top: 12px;
+    border-radius: 12px;
+    background: #102c43;
   }
 
-  .scanner-video-shell.active {
-    display: block;
-    min-height: 0;
-    border-style: solid;
-    border-color: #285d7d;
+  .scanner-video-shell video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
-  .scanner-video-shell video { display: block; width: 100%; height: auto; }
-  .scanner-video-shell:not(.active) video { display: none; }
-  .scanner-placeholder { color: #285d7d; font-size: 64px; opacity: .45; }
-  .scanner-actions { display: flex; gap: 10px; margin-top: 15px; flex-wrap: wrap; }
-  .scanner-help { margin: 14px 0 0; color: #718692; font-size: 12px; line-height: 1.5; }
+
+  .scanner-guide {
+    position: relative;
+    width: min(72%, 220px);
+    aspect-ratio: 1;
+    border: 2px solid white;
+    border-radius: 14px;
+    box-shadow: 0 0 0 300px rgba(0, 0, 0, .22);
+    pointer-events: none;
+  }
+
+  .scanner-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .badge-scanner button {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  .scanner-actions .new-client-button { flex: 1; }
+  .scanner-actions .new-client-button:disabled { opacity: .55; cursor: default; }
+  .scanner-help {
+    display: block;
+    margin: 10px 0 0;
+    color: #526f7f;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .scanner-manual summary { font-size: 15px; font-weight: 750; cursor: pointer; }
 
   .scanner-input {
     width: 100%;
-    min-height: 190px;
+    min-height: 88px;
+    margin: 10px 0;
     resize: vertical;
     border: 1px solid #cedce4;
-    border-radius: 14px;
-    padding: 14px;
+    border-radius: 10px;
+    padding: 10px;
     color: #27495d;
     background: #f9fbfc;
     font: inherit;
-    line-height: 1.5;
+    font-size: 16px;
   }
 
   .scan-status {
-    margin-top: 14px;
-    border-radius: 12px;
+    margin-top: 12px;
+    border-radius: 10px;
     padding: 12px 14px;
     background: #fff4e5;
     color: #8a5c15;
-    font-size: 12px;
-    font-weight: 750;
+    font-size: 14px;
   }
 
-  .scan-status.matched { background: #e9f7ef; color: #24623e; }
-  .scan-result-card { margin-top: 18px; }
-  .scan-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-  .scan-detail-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin-top: 18px; }
+  .scan-result-heading { display: grid; gap: 8px; }
+  .scan-detail-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-top: 14px; }
+
+  @media (max-width: 600px) {
+    .hub-shell-scanning > .sidebar,
+    .hub-shell-scanning > .main-area > .topbar { display: none; }
+    .scanner-back { display: block; justify-self: start; }
+    .badge-scanner h1 { font-size: 24px; }
+    .scanner-card, .scan-result-card { padding: 12px; }
+    .scanner-actions > button { flex: 1; }
+  }
+
   .scan-assignment-note, .settings-storage-note {
     margin-top: 16px;
     border: 1px solid #d7e4eb;
@@ -40936,8 +40958,7 @@ const appCss = `
   .form-field small { color: #8496a0; font-size: 10px; }
 
   @media (max-width: 900px) {
-    .scanner-grid, .settings-grid { grid-template-columns: 1fr; }
-    .scan-detail-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .settings-grid { grid-template-columns: 1fr; }
     .ai-finder-ai-summary {
       align-items: flex-start;
       flex-direction: column;
