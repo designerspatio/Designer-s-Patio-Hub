@@ -92,7 +92,10 @@ function collectPoDocument(modal: HTMLElement): PoDocument {
       const values=Array.from(row.querySelectorAll(".po-item-number strong")).map(n=>clean(n.textContent));
       return {sku:clean(main?.querySelector("strong")?.textContent),description:clean(main?.querySelector("span")?.textContent),specs:clean(main?.querySelector("small")?.textContent),quantity:values[0]||"",cost:values[1]||"",total:values[2]||""};
     }),
-    totals:Array.from(modal.querySelectorAll(".po-total-box > div")).map(n=>({label:clean(n.querySelector("span")?.textContent),value:clean(n.querySelector("strong")?.textContent)})),
+    totals: Array.from(modal.querySelectorAll<HTMLElement>(".po-total-box > div:not([data-po-pdf-exclude])")).map(row => ({
+      label: clean(row.querySelector("span")?.textContent),
+      value: clean(row.dataset.poPdfValue ?? row.querySelector("strong")?.textContent),
+    })),
   };
 }
 

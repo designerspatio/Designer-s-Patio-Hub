@@ -27875,11 +27875,11 @@ export default function Home() {
                       <strong>{money(merchandise - purchaseOrderItems.filter(isManufacturerCharge).reduce((sum, item) => sum + numberOrZero(item.quantity) * effectivePoCost(item,purchaseOrderCostDrafts), 0))}</strong>
                     </div>
                     {purchaseOrderItems.filter(isManufacturerCharge).map(item => <div key={item.id}><span>{item.description}</span><strong>{money(numberOrZero(item.quantity) * effectivePoCost(item,purchaseOrderCostDrafts))}</strong></div>)}
-                    <div>
+                    <div data-po-pdf-exclude>
                       <span>Vendor Freight</span>
                       <strong>{money(freight)}</strong>
                     </div>
-                    <div>
+                    <div data-po-pdf-value={money(merchandise)}>
                       <span>Expected PO Total</span>
                       <strong>
                         {money(merchandise + freight)}
