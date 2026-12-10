@@ -1,5 +1,6 @@
 "use client";
-import { sourceError, poGroupKey, comPoShipping, type ItemSource } from "./itemSource";
+
+import { AI_FINDER_ENABLED } from "./libraryFeatures";import { sourceError, poGroupKey, comPoShipping, type ItemSource } from "./itemSource";
 
 import {availableToSell,validateInventoryCounts,validateQuoteInventory,validateSalesOrderInventory} from "./inventoryAvailability";
 
@@ -18936,18 +18937,20 @@ export default function Home() {
             <div className="nav-group">
               <div className="nav-heading">PRODUCTS</div>
 
-              <button
-                className={`nav-button ${
-                  view === "ai_finder" ? "active" : ""
-                }`}
-                onClick={() => {
-                  setView("ai_finder");
-                  setMessage("");
-                }}
-              >
-                <span>◇</span>
-                AI Finder
-              </button>
+              {AI_FINDER_ENABLED && (
+                <button
+                  className={`nav-button ${
+                    view === "ai_finder" ? "active" : ""
+                  }`}
+                  onClick={() => {
+                    setView("ai_finder");
+                    setMessage("");
+                  }}
+                >
+                  <span>◇</span>
+                  AI Finder
+                </button>
+              )}
 
               <button
                 className={`nav-button ${
@@ -20909,7 +20912,7 @@ export default function Home() {
           )}
 
 
-          {view === "ai_finder" && (
+          {AI_FINDER_ENABLED && view === "ai_finder" && (
             <section>
               <div className="page-heading ai-finder-heading">
                 <div>
@@ -31403,8 +31406,7 @@ export default function Home() {
                     <div>
                       <strong>Structured Products</strong>
                       <span>
-                        Searchable product knowledge used by the
-                        AI Finder. Add manually or import from PDF.
+                        Add product details manually or import them from PDF.
                       </span>
                     </div>
 

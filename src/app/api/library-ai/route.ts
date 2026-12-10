@@ -1,3 +1,4 @@
+import { AI_FINDER_ENABLED } from "../../libraryFeatures";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
@@ -1810,6 +1811,9 @@ export async function POST(
     }
 
     if (action === "finder") {
+      if (!AI_FINDER_ENABLED) {
+        return NextResponse.json({ error: "AI Finder is disabled." }, { status: 404 });
+      }
       return NextResponse.json(
         await runFinder(
           body,
