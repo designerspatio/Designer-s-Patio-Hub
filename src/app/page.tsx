@@ -33337,7 +33337,7 @@ const appCss = `
     flex: 0 0 auto;
   }
 
-  .brand-name { font-weight: 900; font-size: 14px; }
+  .brand-name { font-weight: 900; font-size: 16px; }
 
   .brand-hub {
     margin-top: 2px;
@@ -33356,23 +33356,23 @@ const appCss = `
   }
 
   .sidebar-user-name {
-    font-size: 11px;
+    font-size: 13px;
     font-weight: 850;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .sidebar-role { margin-top: 3px; font-size: 9px; opacity: .62; }
+  .sidebar-role { margin-top: 3px; font-size: 11px; opacity: .62; }
 
   .nav-group { margin-top: 18px; }
 
   .nav-heading {
     padding: 0 10px 5px;
-    font-size: 8px;
+    font-size: 10px;
     font-weight: 900;
     letter-spacing: .13em;
-    opacity: .4;
+    opacity: .7;
   }
 
   .nav-button {
@@ -33385,28 +33385,35 @@ const appCss = `
     padding: 8px 10px;
     background: transparent;
     color: rgba(255,255,255,.82);
-    font-size: 11px;
+    font-size: 14px;
     font-weight: 750;
     text-align: left;
   }
 
   .nav-button:hover { background: rgba(255,255,255,.06); }
   .nav-button.active { background: rgba(255,255,255,.14); color: white; }
-  .nav-button span { width: 17px; text-align: center; opacity: .8; }
+  .nav-button > span {
+    flex: 0 0 23px;
+    font-size: 19px;
+    line-height: 1;
+    text-align: center;
+    opacity: .9;
+  }
 
   .main-area { min-width: 0; padding: 25px 28px 40px; }
 
   .topbar {
-    min-height: 49px;
+    min-height: 54px;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 15px;
     margin-bottom: 18px;
   }
 
-  .topbar-title { color: #173a59; font-weight: 900; font-size: 16px; }
-  .topbar-subtitle { color: #82919a; font-size: 10px; margin-top: 2px; }
+  .topbar-title { color: #173a59; font-weight: 900; font-size: 20px; }
+  .topbar-subtitle { color: #82919a; font-size: 12px; margin-top: 2px; }
 
   .signout-button, .text-button {
     border: 1px solid #d2dee5;
@@ -33416,6 +33423,11 @@ const appCss = `
     color: #264e69;
     font-size: 10px;
     font-weight: 800;
+  }
+
+  .topbar .signout-button {
+    font-size: 13px;
+    min-height: 36px;
   }
 
   .notice {
@@ -33605,7 +33617,7 @@ const appCss = `
   }
 
   .page-heading h1 { margin: 4px 0 3px; color: #173a59; font-size: 28px; }
-  .page-heading p { margin: 0; color: #7a8993; font-size: 11px; }
+  .page-heading p { margin: 0; color: #7a8993; font-size: 13px; }
 
   .new-client-button {
     border: 0;
@@ -33635,7 +33647,7 @@ const appCss = `
     padding: 8px 4px;
     color: #294b62;
     background: transparent;
-    font-size: 12px;
+    font-size: 14px;
   }
 
   .clear-search {
@@ -33687,7 +33699,7 @@ const appCss = `
     display: block;
     overflow: hidden;
     color: #274b63;
-    font-size: 11px;
+    font-size: 13px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -33696,7 +33708,7 @@ const appCss = `
     display: block;
     overflow: hidden;
     color: #85939c;
-    font-size: 9px;
+    font-size: 11px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -33881,7 +33893,7 @@ const appCss = `
     display: block;
     margin-bottom: 6px;
     color: #647984;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 850;
   }
 
