@@ -28036,9 +28036,10 @@ export default function Home() {
                     </select>
                   </FormField>
 
-                  <FormField label="Unit Cost">
+                  <FormField label={inventoryMode === "edit" && selectedInventoryItem?.set_components?.length ? "Unit Cost (component total)" : "Unit Cost"}>
                     <input
                       inputMode="decimal"
+                      readOnly={inventoryMode === "edit" && !!selectedInventoryItem?.set_components?.length}
                       value={inventoryForm.unit_cost}
                       onChange={(event) =>
                         updateInventoryForm(
