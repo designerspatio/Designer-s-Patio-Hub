@@ -8,6 +8,7 @@ type Item = {
   id: string;
   name: string;
   sku: string | null;
+  msrp: number | null;
   active: boolean;
   set_components?: SetComponent[];
 };
@@ -21,6 +22,10 @@ export function CreateInventorySet({supabase, items, onCreated}: {
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const setMsrp = components.reduce((total, part) => {
+    const item = items.find(entry => entry.id === part.component_id);
+    return total + Math.round(Number(item?.msrp || 0) * 100) * part.quantity;
+  }, 0) / 100;
   const term = search.trim().toLowerCase();
   const matches = term ? items.filter(item =>
     item.active && !item.set_components?.length &&
@@ -41,7 +46,7 @@ export function CreateInventorySet({supabase, items, onCreated}: {
         p_sku: fields.get("sku"),
         p_dimensions: fields.get("dimensions"),
         p_location: fields.get("location"),
-        p_msrp: Number(fields.get("msrp")),
+        p_msrp: setMsrp,
         p_components: components,
       });
       if (error) {
@@ -67,7 +72,7 @@ export function CreateInventorySet({supabase, items, onCreated}: {
           <label>Set SKU <input name="sku" /></label>
           <label>Overall dimensions <input name="dimensions" /></label>
           <label>Showroom location <input name="location" /></label>
-          <label>Set MSRP <input name="msrp" required type="number" min="0" step=".01" /></label>
+          <label>Set MSRP <output>{setMsrp.toLocaleString("en-US", {style:"currency",currency:"USD"})}</output></label>
         </div>
 
         <label>Find component by SKU or name <input value={search} onChange={event => setSearch(event.target.value)} /></label>

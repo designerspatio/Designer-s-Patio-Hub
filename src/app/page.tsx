@@ -19179,7 +19179,7 @@ export default function Home() {
                 const {data,error} = await supabase.from("inventory_items").select(inventoryItemColumns).eq("id",id).single();
                 if (data && !error) await openInventoryItem(data as unknown as InventoryItem);
               }}/>}
-              <InventoryTagPrintQueue entries={tagPrintQueue} onChange={setTagPrintQueue}/>
+              <InventoryTagPrintQueue entries={tagPrintQueue.map(entry => ({...entry, item:inventoryById.get(entry.item.id) ?? entry.item}))} onChange={setTagPrintQueue}/>
               {inventoryView && showInventoryCount && <InventoryCountPanel supabase={supabase} items={inventoryItems}/>}
               {inventoryView && <div className="inventory-stat-grid">
                 <MiniStat
@@ -28053,6 +28053,7 @@ export default function Home() {
                     <input
                       inputMode="decimal"
                       value={inventoryForm.msrp}
+                      readOnly={inventoryMode === "edit" && !!selectedInventoryItem?.set_components?.length}
                       onChange={(event) =>
                         updateInventoryForm(
                           "msrp",
