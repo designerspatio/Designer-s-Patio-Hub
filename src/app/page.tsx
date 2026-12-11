@@ -117,6 +117,8 @@ type InventoryItem = {
   name: string;
   manufacturer_id: string | null;
   description: string | null;
+  finish: string | null;
+  fabric: string | null;
   location: string | null;
   image_url: string | null;
   dimensions: string | null;
@@ -138,6 +140,8 @@ type InventoryItemForm = {
   name: string;
   manufacturer_id: string;
   description: string;
+  finish: string;
+  fabric: string;
   location: string;
   image_url: string;
   dimensions: string;
@@ -191,7 +195,7 @@ type InventoryAdjustmentForm = {
 };
 
 const inventoryItemColumns =
-  "id,sku,name,manufacturer_id,description,location,image_url,dimensions,internal_notes,quantity_on_hand,quantity_damaged,quantity_nailed_down,unit_cost,msrp,active,created_at,updated_at,set_components:inventory_set_components!inventory_set_components_set_id_fkey(component_id,quantity)";
+  "id,sku,name,manufacturer_id,description,finish,fabric,location,image_url,dimensions,internal_notes,quantity_on_hand,quantity_damaged,quantity_nailed_down,unit_cost,msrp,active,created_at,updated_at,set_components:inventory_set_components!inventory_set_components_set_id_fkey(component_id,quantity)";
 
 const inventoryScanCodeColumns =
   "id,inventory_item_id,scan_code,code_type,created_at";
@@ -207,6 +211,8 @@ const blankInventoryItemForm: InventoryItemForm = {
   name: "",
   manufacturer_id: "",
   description: "",
+  finish: "",
+  fabric: "",
   location: "",
   image_url: "",
   dimensions: "",
@@ -2117,6 +2123,8 @@ function inventoryItemToForm(
     name: item.name || "",
     manufacturer_id: item.manufacturer_id || "",
     description: item.description || "",
+    finish: item.finish || "",
+    fabric: item.fabric || "",
     location: item.location || "",
     image_url: item.image_url || "",
     dimensions: item.dimensions || "",
@@ -5236,6 +5244,8 @@ export default function Home() {
         item.sku,
         item.name,
         item.description,
+        item.finish,
+        item.fabric,
         manufacturerNames.get(item.manufacturer_id ?? ""),
       ].filter(Boolean).join(" ").toLowerCase().includes(term);
     });
@@ -12360,6 +12370,8 @@ export default function Home() {
         inventoryForm.manufacturer_id || null,
       description:
         inventoryForm.description.trim() || null,
+      finish: inventoryForm.finish.trim() || null,
+      fabric: inventoryForm.fabric.trim() || null,
       location: inventoryForm.location.trim() || null,
       dimensions: inventoryForm.dimensions.trim() || null,
       internal_notes: inventoryForm.internal_notes.trim() || null,
@@ -12768,6 +12780,8 @@ export default function Home() {
       "name",
       "manufacturer",
       "description",
+      "finish",
+      "fabric",
       "location",
       "quantity_on_hand",
       "unit_cost",
@@ -12780,6 +12794,8 @@ export default function Home() {
       item.name,
       inventoryManufacturerName(item.manufacturer_id),
       item.description || "",
+      item.finish || "",
+      item.fabric || "",
       item.location || "",
       item.quantity_on_hand,
       item.unit_cost,
@@ -12863,6 +12879,8 @@ export default function Home() {
             manufacturer_id: manufacturer?.id || null,
             description:
               get("description").trim() || null,
+            finish: get("finish").trim() || null,
+            fabric: get("fabric").trim() || null,
             location: get("location").trim() || null,
             quantity_on_hand: Math.trunc(
               numberOrZero(get("quantity_on_hand"))
@@ -19209,7 +19227,7 @@ export default function Home() {
                 <input
                   type="search"
                   aria-label="Search stock"
-                  placeholder="Search SKU, item, manufacturer or description..."
+                  placeholder="Search SKU, item, manufacturer, finish, fabric or description..."
                   value={inventorySearch}
                   onChange={(event) =>
                     setInventorySearch(event.target.value)
@@ -19288,6 +19306,8 @@ export default function Home() {
                             <div>
                               <strong>{item.name}</strong>
                               <span>{item.sku || "No SKU"}{item.active === false ? " • Inactive" : ""}</span>
+                              {item.finish && <span style={{display:"block"}}>Finish: {item.finish}</span>}
+                              {item.fabric && <span style={{display:"block"}}>Fabric: {item.fabric}</span>}
                             </div>
                           </div>
                           <div>{inventoryManufacturerName(item.manufacturer_id)}</div>
@@ -19333,7 +19353,7 @@ export default function Home() {
               {inventoryView && <div className="inventory-csv-note">
                 <strong>CSV columns:</strong>
                 <span>
-                  sku, name, manufacturer, description, location,
+                  sku, name, manufacturer, description, finish, fabric, location,
                   quantity_on_hand, unit_cost, msrp, active
                 </span>
               </div>}
@@ -28137,6 +28157,12 @@ export default function Home() {
                     <input type="file" accept="image/png,image/jpeg,image/webp" onChange={event=>setInventoryPendingPhoto(event.target.files?.[0]||null)}/>
                     {inventoryForm.image_url&&<img src={inventoryForm.image_url} alt="Current stock photo" style={{maxWidth:160,maxHeight:130,objectFit:"contain"}}/>}
                   </FormField>
+                  <FormField label="Finish">
+                    <input value={inventoryForm.finish} onChange={event => updateInventoryForm("finish", event.target.value)}/>
+                  </FormField>
+                  <FormField label="Fabric">
+                    <input value={inventoryForm.fabric} onChange={event => updateInventoryForm("fabric", event.target.value)}/>
+                  </FormField>
                   <FormField label="Description" wide>
                     <textarea
                       rows={4}
@@ -28208,6 +28234,8 @@ export default function Home() {
                       selectedInventoryItem.manufacturer_id
                     )}
                   />
+                  <DetailField label="Finish" value={selectedInventoryItem.finish || "—"}/>
+                  <DetailField label="Fabric" value={selectedInventoryItem.fabric || "—"}/>
                   <DetailField
                     label="Last Received"
                     value={stockAvailability?.receiptDates?.[selectedInventoryItem.id]
