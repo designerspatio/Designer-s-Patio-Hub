@@ -98,9 +98,22 @@ export default function StockPurchaseOrders(props:Props){
   setError("");setSuccess("");
  }
  function addItemLine(){
-  const item=props.inventory.find(x=>x.id===chosenItem);
-  const qty=Number(chosenQty),cost=Number(chosenCost);
-  if(!item||item.active===false||item.manufacturer_id!==draft.manufacturer_id){
+  const sku=vendorItemSearch.trim().toLowerCase();
+  let item=props.inventory.find(entry=>entry.id===chosenItem);
+  if(!item && sku){
+   const matches=props.inventory.filter(entry=>entry.active && entry.sku?.trim().toLowerCase()===sku &&
+     (!draft.manufacturer_id || entry.manufacturer_id===draft.manufacturer_id));
+   if(matches.length!==1){
+    setError(matches.length ? "Multiple inventory records use this SKU. Choose a manufacturer and select the specific item." :
+      "No active inventory item matches that SKU for this PO. Enter the full SKU or select a matching item.");
+    return;
+   }
+   item=matches[0];
+  }
+  const qty=Number(chosenQty),cost=Number(chosenCost.trim() || item?.unit_cost || 0);
+  if(!item||item.active===false||!item.manufacturer_id||
+    (draft.manufacturer_id ? item.manufacturer_id!==draft.manufacturer_id :
+      !props.manufacturers.some(vendor=>vendor.id===item.manufacturer_id && vendor.active!==false))){
    setError("Choose an active inventory item from the selected manufacturer.");return;
   }
   if(draft.lines.some(line=>line.inventory_item_id===item.id)){
@@ -110,7 +123,9 @@ export default function StockPurchaseOrders(props:Props){
    setError("Enter a whole-number quantity and valid, non-negative unit cost.");return;
   }
   const line:StockOrderLine={id:crypto.randomUUID(),inventory_item_id:item.id,name:item.name,sku:item.sku||"",quantity:qty,unit_cost:cost};
-  setDraft(current=>({...current,lines:[...current.lines,line]}));
+  const manufacturerId=item.manufacturer_id;
+  setDraft(current=>({...current,manufacturer_id:manufacturerId,lines:[...current.lines,line]}));
+  setVendorItemSearch("");
   setChosenItem("");setChosenQty("1");setChosenCost("");setError("");
  }
  async function saveOrder(){
@@ -229,7 +244,11 @@ export default function StockPurchaseOrders(props:Props){
        </div>)}</div>}
       <div className={styles.addLineSection}>
        <h3>Add an inventory item</h3>
-       <input type="search" placeholder="Filter this manufacturer's inventory by name or SKU" aria-label="Filter inventory items" value={vendorItemSearch} onChange={e=>setVendorItemSearch(e.target.value)} disabled={!draft.manufacturer_id}/>
+       <label>Inventory SKU
+        <input type="search" placeholder="Enter a full SKU and press Enter" value={vendorItemSearch}
+          onChange={e=>{setVendorItemSearch(e.target.value);setChosenItem("");setChosenCost("");setError("");}}
+          onKeyDown={e=>{if(e.key==="Enter" && !e.nativeEvent.isComposing){e.preventDefault();addItemLine();}}}/>
+       </label>
        <div className={styles.addLineGrid}>
         <label>Inventory item <select value={chosenItem} disabled={!draft.manufacturer_id} onChange={e=>{const id=e.target.value;setChosenItem(id);setChosenCost(String(props.inventory.find(item=>item.id===id)?.unit_cost ?? ""));}}>
          <option value="">Choose an existing item…</option>
@@ -239,7 +258,7 @@ export default function StockPurchaseOrders(props:Props){
         <label>Quantity <input type="number" step="1" min="1" value={chosenQty} onChange={e=>setChosenQty(e.target.value)}/></label>
         <label>Unit cost <input type="number" step=".01" min="0" value={chosenCost} onChange={e=>setChosenCost(e.target.value)}/></label>
        </div>
-       <div className={styles.actions}><button type="button" onClick={addItemLine} disabled={!chosenItem}>＋ Add item to PO</button>
+       <div className={styles.actions}><button type="button" onClick={addItemLine} disabled={!chosenItem && !vendorItemSearch.trim()}>＋ Add item to PO</button>
         <button type="button" onClick={()=>{setNewItemOpen(v=>!v);setItemDraft(newItem());}} disabled={!draft.manufacturer_id}>
          {newItemOpen?"Close new item":"＋ Create new inventory item"}</button></div>
        {newItemOpen && <div className={styles.newItem}>
