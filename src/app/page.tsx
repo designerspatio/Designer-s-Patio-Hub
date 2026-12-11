@@ -34,7 +34,7 @@ import { isPoAcknowledged, matchesPoAcknowledgement, savePoRpc, withPoDeadline, 
 import { mayManageClaims } from "./claims";
 import {defaultQuoteSalesperson,salespersonOptionName} from "./quoteSalesperson";
 import StockPurchaseOrders from "./StockPurchaseOrders";
-import InventoryQrTag from "./InventoryQrTag";
+import InventoryQrTag, {InventoryTagPrintQueue, type TagQueueEntry} from "./InventoryQrTag";
 import InventoryCountPanel from "./InventoryCountPanel";
 import { type StockOrder, type StockOrderReceived } from "./stockOrders";
 import { canAccessInventory, stockStatus } from "./stockAvailability";
@@ -2609,6 +2609,12 @@ export default function Home() {
   const [inventoryPhotoBusy,setInventoryPhotoBusy] = useState(false);
   const [inventorySearch, setInventorySearch] = useState("");
   const [checkStockTagId, setCheckStockTagId] = useState<string | null>(null);
+  const [tagPrintQueue, setTagPrintQueue] = useState<TagQueueEntry[]>([]);
+  function queueInventoryTag(entry: TagQueueEntry) {
+    setTagPrintQueue(queue => queue.some(({item}) => item.id === entry.item.id)
+      ? queue.map(existing => existing.item.id === entry.item.id ? entry : existing)
+      : [...queue, entry]);
+  }
   const [inventoryManufacturer, setInventoryManufacturer] = useState("");
   const [inventoryOnHandOnly, setInventoryOnHandOnly] = useState(false);
   const [stockAvailability, setStockAvailability] = useState<{
@@ -5371,6 +5377,7 @@ export default function Home() {
   }
 
   async function signOut() {
+    setTagPrintQueue([]);
     if (!supabase) return;
     if ((dashboardDirty || claimsDirty) && !window.confirm("Your personal workspace has unsaved changes. Sign out without saving?")) return;
     setDashboardDirty(false);
@@ -19139,6 +19146,7 @@ export default function Home() {
                 )}
               </div>
 
+              <InventoryTagPrintQueue entries={tagPrintQueue} onChange={setTagPrintQueue}/>
               {inventoryView && showInventoryCount && <InventoryCountPanel supabase={supabase} items={inventoryItems}/>}
               {inventoryView && <div className="inventory-stat-grid">
                 <MiniStat
@@ -19275,7 +19283,7 @@ export default function Home() {
                           </div>
                           {checkStockTagId === item.id && (
                             <div className="check-stock-tag">
-                              <InventoryQrTag item={item} />
+                              <InventoryQrTag item={item} onQueue={queueInventoryTag}/>
                             </div>
                           )}
                         </div>
@@ -28212,7 +28220,7 @@ export default function Home() {
                       onChange={event=>{const file=event.target.files?.[0];if(file)void uploadInventoryImage(selectedInventoryItem.id,file);event.target.value=""}}/></label>
                     {inventoryPhotoBusy&&<span>Uploading image...</span>}
                   </div>
-                  <InventoryQrTag item={selectedInventoryItem}/>
+                  <InventoryQrTag key={selectedInventoryItem.id} item={selectedInventoryItem} onQueue={queueInventoryTag}/>
                 </div>
                 {selectedInventoryItem.description && (
                   <div className="inventory-description">
