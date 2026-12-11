@@ -13,7 +13,7 @@ export default async function InventoryTearSheet({params}:{params:Promise<{id:st
  const supabase=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
  const [{data,error},{data:components}]=await Promise.all([
    supabase.rpc("dp_public_inventory_tear_sheet",{p_item_id:id}),
-   supabase.rpc("dp_public_inventory_set_contents",{p_item_id:id}),
+   supabase.rpc("dp_public_inventory_set_pieces",{p_item_id:id}),
  ]);
  const item=Array.isArray(data)?data[0]:null;
  if(error||!item)notFound();
@@ -29,8 +29,14 @@ export default async function InventoryTearSheet({params}:{params:Promise<{id:st
  {field('Item name',item.item_name)}{field('Dimensions',item.item_dimensions)}
  {Array.isArray(components) && components.length > 0 && <section>
    <h2 style={{fontSize:18}}>Included pieces</h2>
-   <ul>{components.map(({component_name,quantity},index) =>
-     <li key={index}>{quantity} × {component_name}</li>)}</ul>
+   {components.map(({component_name,quantity,image_url,dimensions},index) =>
+     <div key={index} style={{display:"flex",alignItems:"center",flexWrap:"wrap",gap:16,padding:"14px 0",borderTop:"1px solid #dae2e9",breakInside:"avoid"}}>
+       {image_url && <img src={image_url} alt={component_name} style={{width:144,height:110,objectFit:"contain"}}/>}
+       <div style={{flex:"1 1 180px"}}>
+         <strong>{quantity} × {component_name}</strong>
+         <div>{dimensions?.trim() ? `Dimensions: ${dimensions}` : "Dimensions not listed"}</div>
+       </div>
+     </div>)}
  </section>}
  <div className="print-action" style={{marginTop:24}}><PrintButton/></div>
  </article><style>{'@media print{body{background:white!important}.print-action{display:none!important}main{background:white!important;padding:0!important}article{box-shadow:none!important;max-width:100%!important}}'}</style></main>;

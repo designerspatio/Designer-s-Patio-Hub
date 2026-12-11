@@ -5209,6 +5209,21 @@ export default function Home() {
 
   const inventoryById = useMemo(() => new Map(inventoryItems.map(item => [item.id,item])), [inventoryItems]);
 
+  const assembledByComponent = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const set of inventoryItems) {
+      for (const part of set.set_components || []) {
+        counts.set(part.component_id, (counts.get(part.component_id) || 0) + set.quantity_on_hand * part.quantity);
+      }
+    }
+    return counts;
+  }, [inventoryItems]);
+
+  function onHandDescription(item: InventoryItem) {
+    const assembled = assembledByComponent.get(item.id) || 0;
+    return assembled ? `${item.quantity_on_hand + assembled} (${assembled} assembled, ${item.quantity_on_hand} loose)` : String(item.quantity_on_hand);
+  }
+
   const filteredInventoryItems = useMemo(() => {
     const term = inventorySearch.trim().toLowerCase();
     const manufacturerNames = new Map(manufacturers.map(entry => [entry.id, entry.name]));
@@ -5216,7 +5231,7 @@ export default function Home() {
     return inventoryItems.filter((item) => {
       if (!inventoryView && item.active === false) return false;
       if (inventoryManufacturer && item.manufacturer_id !== inventoryManufacturer) return false;
-      if (inventoryOnHandOnly && (inventoryView ? item.quantity_on_hand : sellableStock(item, inventoryById)) <= 0) return false;
+      if (inventoryOnHandOnly && !assembledByComponent.get(item.id) && (inventoryView ? item.quantity_on_hand : sellableStock(item, inventoryById)) <= 0) return false;
       return !term || [
         item.sku,
         item.name,
@@ -5224,7 +5239,7 @@ export default function Home() {
         manufacturerNames.get(item.manufacturer_id ?? ""),
       ].filter(Boolean).join(" ").toLowerCase().includes(term);
     });
-  }, [inventoryItems, inventoryById, inventoryManufacturer, inventoryOnHandOnly, inventorySearch, inventoryView, manufacturers]);
+  }, [inventoryItems, inventoryById, assembledByComponent, inventoryManufacturer, inventoryOnHandOnly, inventorySearch, inventoryView, manufacturers]);
 
   const inventoryStats = useMemo(() => {
     const active = inventoryItems.filter(
@@ -19258,7 +19273,8 @@ export default function Home() {
                       const available = isSet ? sellableStock(item, inventoryById) : onHand;
                       const onOrder = stockAvailability?.incoming[item.id] ?? 0;
                       const received = inventoryView ? stockAvailability?.receiptDates?.[item.id] : undefined;
-                      const status = isSet ? (available > 0 ? "Available" : "Out of stock") : onHand > 0 || stockAvailability
+                      const assembled = assembledByComponent.get(item.id) || 0;
+                      const status = assembled ? "Assembled" : isSet ? (available > 0 ? "Available" : "Out of stock") : onHand > 0 || stockAvailability
                         ? stockStatus(onHand, onOrder)
                         : stockAvailabilityError ? "Unavailable" : "Checking…";
                       const row = (
@@ -19277,8 +19293,9 @@ export default function Home() {
                           <div>{inventoryManufacturerName(item.manufacturer_id)}</div>
                           <div>
                             <strong>{status}</strong>
-                            {available > 0 && <span> · {available.toLocaleString()}{isSet ? " sellable" : ""}</span>}
-                            {onOrder > 0 && <span> · {onOrder.toLocaleString()}{onHand > 0 ? " on order" : ""}</span>}
+                            {assembled > 0 && <span> · {onHandDescription(item)} on hand</span>}
+                            {!assembled && available > 0 && <span> · {available.toLocaleString()}{isSet ? " sellable" : ""}</span>}
+                            {onOrder > 0 && <span> · {onOrder.toLocaleString()}{onHand > 0 || assembled > 0 ? " on order" : ""}</span>}
                           </div>
                           {inventoryView && <>
                             <div>{money(numberOrZero(item.unit_cost))}</div>
@@ -26325,7 +26342,7 @@ export default function Home() {
                                           } • ${
                                             inventoryItem.name
                                           } • On Hand ${
-                                            inventoryItem.quantity_on_hand
+                                            onHandDescription(inventoryItem)
                                           } • Available ${available}`}
                                         </option>
                                       );
@@ -26376,7 +26393,7 @@ export default function Home() {
                                         </span>
                                         <strong>
                                           {
-                                            inventoryItem.quantity_on_hand
+                                            onHandDescription(inventoryItem)
                                           }
                                         </strong>
                                       </div>
@@ -26820,7 +26837,7 @@ export default function Home() {
                                   inventoryItem.sku ||
                                   inventoryItem.name
                                 } • On Hand ${
-                                  inventoryItem.quantity_on_hand
+                                  onHandDescription(inventoryItem)
                                 }`
                               : " • Inventory item linked";
                           })()}
@@ -28049,12 +28066,13 @@ export default function Home() {
                     label={
                       inventoryMode === "new"
                         ? "Starting Quantity"
-                        : "On Hand"
+                        : selectedInventoryItem && assembledByComponent.get(selectedInventoryItem.id)
+                          ? `On Hand · ${onHandDescription(selectedInventoryItem)}` : "On Hand"
                     }
                   >
                     <input
                       inputMode="numeric"
-                      value={inventoryForm.quantity_on_hand}
+                      value={inventoryMode === "edit" && selectedInventoryItem ? selectedInventoryItem.quantity_on_hand + (assembledByComponent.get(selectedInventoryItem.id) || 0) : inventoryForm.quantity_on_hand}
                       disabled={inventoryMode === "edit"}
                       onChange={(event) =>
                         updateInventoryForm(
@@ -28196,11 +28214,7 @@ export default function Home() {
                   />
                   <DetailField
                     label="On Hand"
-                    value={String(
-                      numberOrZero(
-                        selectedInventoryItem.quantity_on_hand
-                      )
-                    )}
+                    value={onHandDescription(selectedInventoryItem)}
                   />
                   <DetailField
                     label="Unit Cost"
