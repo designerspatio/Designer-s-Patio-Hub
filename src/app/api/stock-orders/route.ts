@@ -75,9 +75,12 @@ async function write(bucket:Store,previous:StockOrderCatalog,orders:StockOrder[]
 async function inventoryInfo(admin:SupabaseClient,ids:string[]) {
  const result=new Map<string,{manufacturer_id:string|null;active:boolean;name:string;sku:string|null;unit_cost:number}>();
  for(let start=0;start<ids.length;start+=100){
-  const {data,error}=await admin.from("inventory_items").select("id,manufacturer_id,active,name,sku,unit_cost").in("id",ids.slice(start,start+100));
+  const {data,error}=await admin.from("inventory_items").select("id,manufacturer_id,active,name,sku,unit_cost,set_components:inventory_set_components!inventory_set_components_set_id_fkey(component_id)").in("id",ids.slice(start,start+100));
   if(error)throw new HttpError("Inventory items could not be verified.",503);
-  for(const row of data||[])result.set(row.id,row);
+  for(const row of data||[]){
+   if(row.set_components?.length) throw new HttpError("Order the component SKUs individually for inventory sets.",400);
+   result.set(row.id,row);
+  }
  }
  return result;
 }

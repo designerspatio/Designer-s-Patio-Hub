@@ -16,6 +16,7 @@ export type InventoryAvailability = {
   quantity_nailed_down?: number | null;
   quantity_reserved?: number | null;
   active?: boolean;
+  set_components?: {component_id: string; quantity: number}[];
 };
 
 export type InventoryReservationLine = {
@@ -52,6 +53,16 @@ export function availableToSell(item: InventoryAvailability): number {
     - (item.quantity_nailed_down ?? 0) - (item.quantity_reserved ?? 0);
 }
 
+export function sellableStock(item: InventoryAvailability, inventory: Map<string, InventoryAvailability>): number {
+  const assembled = availableToSell(item);
+  if (item.active === false || !item.set_components?.length) return assembled;
+  const buildable = Math.min(...item.set_components.map(part => {
+    const component = inventory.get(part.component_id);
+    return component && part.quantity > 0 ? Math.floor(availableToSell(component) / part.quantity) : 0;
+  }));
+  return assembled + buildable;
+}
+
 export function inventoryAvailabilityLabel(item: InventoryAvailability): string {
   if (item.active === false) return "Inactive";
   const error = validateInventoryCounts(item);
@@ -76,6 +87,7 @@ export function validateInventorySelection(
     required.set(line.inventory_item_id,
       (required.get(line.inventory_item_id) ?? 0) + line.quantity);
   }
+  const looseRequired = new Map<string, number>();
   for (const [id, quantity] of required) {
     const item = inventory.get(id);
     if (!item || item.active === false) return "Selected inventory item is unavailable.";
@@ -85,9 +97,22 @@ export function validateInventorySelection(
     // Existing allocations have already been deducted from on-hand stock.
     if (!nonNegativeInt(owned))
       return "Existing order reservation is invalid.";
-    const available = availableToSell(item) + owned;
+    const available = sellableStock(item, inventory) + owned;
+    if (item.set_components?.length) {
+      const unassembled = Math.max(0, quantity - availableToSell(item) - owned);
+      for (const part of item.set_components) {
+        looseRequired.set(part.component_id, (looseRequired.get(part.component_id) ?? 0) + unassembled * part.quantity);
+      }
+    } else {
+      looseRequired.set(id, (looseRequired.get(id) ?? 0) + quantity);
+    }
     if (quantity > available)
       return "Only " + available + " sellable unit(s) remain for item " + id + ".";
+  }
+  for (const [id, quantity] of looseRequired) {
+    const item = inventory.get(id);
+    if (quantity > (item ? availableToSell(item) : 0) + (existingOrderReservations.get(id) ?? 0))
+      return "Selected lines share a component SKU without enough sellable stock.";
   }
   return "";
 }

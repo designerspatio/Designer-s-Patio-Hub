@@ -2,11 +2,12 @@
 
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import type {SupabaseClient} from "@supabase/supabase-js";
+import type {SetComponent} from "./InventorySets";
 import type {Html5Qrcode} from "html5-qrcode";
 
 type Count={id:string;name:string;location_filter:string|null;status:string;started_at:string;finalized_at:string|null};
 type Line={id:string;count_id:string;inventory_item_id:string;item_name_snapshot:string;sku_snapshot:string|null;location_snapshot:string|null;expected_qty:number;counted_qty:number;last_scanned_at:string|null};
-type Item={id:string;name:string;sku:string|null;location:string|null;quantity_on_hand:number;active:boolean};
+type Item={id:string;name:string;sku:string|null;location:string|null;quantity_on_hand:number;active:boolean;set_components?:SetComponent[]};
 const itemIdFromScan=(raw:string):string|null=>{
  const input=raw.trim();const matched=input.match(/(?:^|\/i\/)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i);
  return matched?.[1]?.toLowerCase() || (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(input)?input.toLowerCase():null);
@@ -21,6 +22,8 @@ export default function InventoryCountPanel({supabase,items}:{supabase:SupabaseC
  const [location,setLocation]=useState("");
  const [scan,setScan]=useState("");
  const [busy,setBusy]=useState(false);
+ const [pendingSet,setPendingSet]=useState<Item|null>(null);
+ const [foundParts,setFoundParts]=useState<Record<string,number>>({});
  const [message,setMessage]=useState("");
  const [cameraOn,setCameraOn]=useState(false);
  const [showAll,setShowAll]=useState(false);
@@ -49,7 +52,7 @@ export default function InventoryCountPanel({supabase,items}:{supabase:SupabaseC
   await refreshCounts();setSelectedId(data);setNewName("");setMessage("Count started. Expected quantities were snapshotted before scanning.");
  };
  const record=async(raw:string,fromCamera=false)=>{
-  if(locked.current||!supabase||!selected||selected.status!=="In Progress")return;
+  if(locked.current||pendingSet||!supabase||!selected||selected.status!=="In Progress")return;
   const parsedId=itemIdFromScan(raw);
   const skuMatches=parsedId?[]:lines.filter(l=>l.sku_snapshot?.trim().toLowerCase()===raw.trim().toLowerCase());
   if(!parsedId && skuMatches.length>1){setMessage("More than one inventory item uses this SKU. Scan the item's unique QR tag instead.");return;}
@@ -57,12 +60,40 @@ export default function InventoryCountPanel({supabase,items}:{supabase:SupabaseC
   const line=lines.find(l=>l.inventory_item_id===id);
   if(!line){setMessage("This code is not in this count. Scan a tag included in the starting snapshot.");return;}
   if(fromCamera){const now=Date.now();if(lastCamera.current.value===raw&&now-lastCamera.current.time<2500)return;lastCamera.current={value:raw,time:now};}
+  const set = items.find(item=>item.id===line.inventory_item_id && item.set_components?.length);
+  if (set?.set_components) {
+   locked.current=true;
+   setPendingSet(set);
+   setFoundParts(Object.fromEntries(set.set_components.map(part=>[part.component_id,part.quantity])));
+   setScan("");
+   return;
+  }
   locked.current=true;setBusy(true);
   const {data,error}=await supabase.rpc("dp_record_inventory_scan",{p_count_id:selected.id,p_item_id:line.inventory_item_id,p_delta:1});
   setBusy(false);locked.current=false;
   if(error){setMessage(error.message);return;}
   setLines(previous=>previous.map(l=>l.id===line.id?{...l,counted_qty:Number(data),last_scanned_at:new Date().toISOString()}:l));
   setMessage(`Counted 1 × ${line.item_name_snapshot}; total found ${data}.`);setScan("");
+ };
+ function dismissSet() {
+  setPendingSet(null);
+  locked.current=false;
+ }
+ const confirmSet=async()=>{
+  if(!supabase||!selected||!pendingSet?.set_components||busy)return;
+  setBusy(true);
+  try {
+   const parts=pendingSet.set_components.map(part=>({component_id:part.component_id,quantity:foundParts[part.component_id] ?? 0}));
+   const {data,error}=await supabase.rpc("dp_record_inventory_set_count",{
+    p_count_id:selected.id,p_set_id:pendingSet.id,p_found:parts
+   });
+   if(error){setMessage(error.message);return;}
+   await refreshLines(selected.id);
+   setMessage(data ? `Counted 1 × ${pendingSet.name}.` : "Incomplete set. The pieces found were counted as individual SKUs.");
+   dismissSet();
+  } finally {
+   setBusy(false);
+  }
  };
  const setCount=async(line:Line,quantity:number)=>{
   if(!supabase||!selected||selected.status!=="In Progress"||!Number.isSafeInteger(quantity)||quantity<0)return;
@@ -110,14 +141,29 @@ export default function InventoryCountPanel({supabase,items}:{supabase:SupabaseC
  <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"end"}}>
  <label style={{display:"grid",gap:4}}>Count name<input placeholder="November showroom inventory" value={newName} onChange={e=>setNewName(e.target.value)}/></label>
  <label style={{display:"grid",gap:4}}>Location<select value={location} onChange={e=>setLocation(e.target.value)}><option value="">All locations</option>{locations.map(v=><option key={v}>{v}</option>)}</select></label>
- <button className="page-primary" disabled={busy} onClick={start}>Start New Count</button>
+ <button className="page-primary" disabled={busy||!!pendingSet} onClick={start}>Start New Count</button>
  </div>
- <label style={{display:"grid",gap:5}}>Current or previous count<select value={selectedId} onChange={e=>{void closeCamera();setSelectedId(e.target.value)}}><option value="">Select a count...</option>{counts.map(c=><option value={c.id} key={c.id}>{c.name} • {new Date(c.started_at).toLocaleDateString()} • {c.status}</option>)}</select></label>
+ <label style={{display:"grid",gap:5}}>Current or previous count<select value={selectedId} disabled={busy||!!pendingSet} onChange={e=>{void closeCamera();setSelectedId(e.target.value)}}><option value="">Select a count...</option>{counts.map(c=><option value={c.id} key={c.id}>{c.name} • {new Date(c.started_at).toLocaleDateString()} • {c.status}</option>)}</select></label>
  {selected&&<>
   <div style={{display:"flex",gap:16,flexWrap:"wrap"}}><strong>Starting units: {expected}</strong><strong>Counted: {counted}</strong><strong>Items scanned: {scanned}/{lines.length}</strong><strong>Variance: {counted-expected>=0?"+":""}{counted-expected}</strong></div>
-  {selected.status==="In Progress"&&<><form onSubmit={e=>{e.preventDefault();void record(scan)}} style={{display:"flex",gap:8,flexWrap:"wrap"}}><input style={{flex:"1 1 260px"}} autoFocus placeholder="Scan QR URL or SKU, then Enter" value={scan} onChange={e=>setScan(e.target.value)} disabled={busy}/><button type="submit" disabled={busy||!scan.trim()}>Count +1</button><button type="button" onClick={()=>void openCamera()}>{cameraOn?"Stop Camera":"Scan with Camera"}</button></form><div id="dp-qr-camera" style={{width:280,maxWidth:"100%",display:cameraOn?"block":"none"}}/></>}
-  <div style={{display:"flex",gap:10,flexWrap:"wrap"}}><button onClick={download}>Download reconciliation CSV</button><button onClick={()=>setShowAll(v=>!v)}>{showAll?"Show discrepancies only":"Show all counted items"}</button>{selected.status==="In Progress"&&<button disabled={busy} onClick={finish}>Finalize & Lock Count</button>}</div>
-  <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr>{["Item","Expected","Counted","Variance","Result","Action"].map(t=><th key={t} style={{textAlign:"left",padding:7,borderBottom:"1px solid #b5c6d3"}}>{t}</th>)}</tr></thead><tbody>{visible.map(l=><tr key={l.id}><td style={{padding:7,borderBottom:"1px solid #e0e6ec"}}><strong>{l.item_name_snapshot}</strong><div style={{color:"#607488"}}>{l.sku_snapshot} · {l.location_snapshot}</div></td><td>{l.expected_qty}</td><td>{l.counted_qty}</td><td>{l.counted_qty-l.expected_qty}</td><td>{!l.last_scanned_at?"Not scanned":l.counted_qty===l.expected_qty?"Matched":l.counted_qty>l.expected_qty?"Overage":"Shortage"}</td><td>{selected.status==="In Progress"&&<><button disabled={busy} onClick={()=>void record(l.inventory_item_id)}>+1</button><button disabled={busy||l.counted_qty===0} onClick={()=>void setCount(l,l.counted_qty-1)}>−1</button></>}</td></tr>)}</tbody></table>{visible.length===0&&<p>Every item has been accounted for.</p>}</div>
+  {selected.status==="In Progress"&&<><form onSubmit={e=>{e.preventDefault();void record(scan)}} style={{display:"flex",gap:8,flexWrap:"wrap"}}><input style={{flex:"1 1 260px"}} autoFocus placeholder="Scan QR URL or SKU, then Enter" value={scan} onChange={e=>setScan(e.target.value)} disabled={busy||!!pendingSet}/><button type="submit" disabled={busy||!!pendingSet||!scan.trim()}>Count +1</button><button type="button" disabled={!!pendingSet} onClick={()=>void openCamera()}>{cameraOn?"Stop Camera":"Scan with Camera"}</button></form><div id="dp-qr-camera" style={{width:280,maxWidth:"100%",display:cameraOn?"block":"none"}}/></>}
+  {pendingSet && <form onSubmit={event=>{event.preventDefault();void confirmSet()}} className="inventory-subpanel">
+   <h3>Confirm pieces for {pendingSet.name}</h3>
+   <p>Enter how many pieces you found. An incomplete set is counted by component SKU.</p>
+   {pendingSet.set_components?.map(part=>{
+    const item=items.find(entry=>entry.id===part.component_id);
+    return <div key={part.component_id}><label>{item?.name} {item?.sku && `(${item.sku})`}{" "}
+     <input type="number" min="0" max={part.quantity} step="1" required style={{width:70}}
+      value={foundParts[part.component_id] ?? 0}
+      onChange={event=>setFoundParts(current=>({...current,[part.component_id]:event.target.valueAsNumber}))}/>
+     {" "}of {part.quantity}
+    </label></div>;
+   })}
+   <button type="submit" disabled={busy}>Record count</button>{" "}
+   <button type="button" disabled={busy} onClick={dismissSet}>Cancel</button>
+  </form>}
+  <div style={{display:"flex",gap:10,flexWrap:"wrap"}}><button onClick={download}>Download reconciliation CSV</button><button onClick={()=>setShowAll(v=>!v)}>{showAll?"Show discrepancies only":"Show all counted items"}</button>{selected.status==="In Progress"&&<button disabled={busy||!!pendingSet} onClick={finish}>Finalize & Lock Count</button>}</div>
+  <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr>{["Item","Expected","Counted","Variance","Result","Action"].map(t=><th key={t} style={{textAlign:"left",padding:7,borderBottom:"1px solid #b5c6d3"}}>{t}</th>)}</tr></thead><tbody>{visible.map(l=><tr key={l.id}><td style={{padding:7,borderBottom:"1px solid #e0e6ec"}}><strong>{l.item_name_snapshot}</strong><div style={{color:"#607488"}}>{l.sku_snapshot} · {l.location_snapshot}</div></td><td>{l.expected_qty}</td><td>{l.counted_qty}</td><td>{l.counted_qty-l.expected_qty}</td><td>{!l.last_scanned_at?"Not scanned":l.counted_qty===l.expected_qty?"Matched":l.counted_qty>l.expected_qty?"Overage":"Shortage"}</td><td>{selected.status==="In Progress"&&<><button disabled={busy||!!pendingSet} onClick={()=>void record(l.inventory_item_id)}>+1</button><button disabled={busy||!!pendingSet||l.counted_qty===0} onClick={()=>void setCount(l,l.counted_qty-1)}>−1</button></>}</td></tr>)}</tbody></table>{visible.length===0&&<p>Every item has been accounted for.</p>}</div>
  </>}
  {message&&<div role="status" style={{background:"#f0f5fa",padding:10,borderRadius:6}}>{message}</div>}
  </section>;

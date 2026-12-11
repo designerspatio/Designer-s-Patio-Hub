@@ -11,7 +11,10 @@ export default async function InventoryTearSheet({params}:{params:Promise<{id:st
  const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
  if(!url||!key)notFound();
  const supabase=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
- const {data,error}=await supabase.rpc("dp_public_inventory_tear_sheet",{p_item_id:id});
+ const [{data,error},{data:components}]=await Promise.all([
+   supabase.rpc("dp_public_inventory_tear_sheet",{p_item_id:id}),
+   supabase.rpc("dp_public_inventory_set_contents",{p_item_id:id}),
+ ]);
  const item=Array.isArray(data)?data[0]:null;
  if(error||!item)notFound();
  const field=(k:string,v:string|null|undefined)=><div style={{marginBottom:18}}><div style={{fontSize:11,color:'#52657b',letterSpacing:2,textTransform:'uppercase'}}>{k}</div><div style={{fontSize:18,marginTop:4}}>{v?.trim()||'Not listed'}</div></div>;
@@ -24,6 +27,11 @@ export default async function InventoryTearSheet({params}:{params:Promise<{id:st
  <h1 style={{fontSize:28,margin:'0 0 24px 0'}}>{item.item_name}</h1>
  {item.item_image_url&&<img src={item.item_image_url} alt={item.item_name} style={{display:'block',width:'100%',maxWidth:590,maxHeight:430,objectFit:'contain',margin:'0 auto 32px'}}/>}
  {field('Item name',item.item_name)}{field('Dimensions',item.item_dimensions)}
+ {Array.isArray(components) && components.length > 0 && <section>
+   <h2 style={{fontSize:18}}>Included pieces</h2>
+   <ul>{components.map(({component_name,quantity},index) =>
+     <li key={index}>{quantity} × {component_name}</li>)}</ul>
+ </section>}
  <div className="print-action" style={{marginTop:24}}><PrintButton/></div>
  </article><style>{'@media print{body{background:white!important}.print-action{display:none!important}main{background:white!important;padding:0!important}article{box-shadow:none!important;max-width:100%!important}}'}</style></main>;
 }

@@ -2,7 +2,7 @@
 
 import { AI_FINDER_ENABLED } from "./libraryFeatures";import { sourceError, poGroupKey, comPoShipping, type ItemSource } from "./itemSource";
 
-import {availableToSell,validateInventoryCounts,validateQuoteInventory,validateSalesOrderInventory} from "./inventoryAvailability";
+import {availableToSell,sellableStock,validateInventoryCounts,validateQuoteInventory,validateSalesOrderInventory} from "./inventoryAvailability";
 
 import { salesChargeLabel, serviceChargeRange, outOfStateServiceCharge, type ServiceChargePeriod } from "./serviceCharges";
 
@@ -36,6 +36,7 @@ import {defaultQuoteSalesperson,salespersonOptionName} from "./quoteSalesperson"
 import StockPurchaseOrders from "./StockPurchaseOrders";
 import InventoryQrTag, {InventoryTagPrintQueue, type TagQueueEntry} from "./InventoryQrTag";
 import InventoryCountPanel from "./InventoryCountPanel";
+import {CreateInventorySet, InventorySetStock, type SetComponent} from "./InventorySets";
 import { type StockOrder, type StockOrderReceived } from "./stockOrders";
 import { canAccessInventory, stockStatus } from "./stockAvailability";
 import type { OwnerStockReceipt } from "./ownerInventory";
@@ -124,6 +125,7 @@ type InventoryItem = {
   quantity_damaged: number;
   quantity_nailed_down: number;
   quantity_reserved?: number;
+  set_components?: SetComponent[];
   unit_cost: number;
   msrp: number;
   active: boolean;
@@ -189,7 +191,7 @@ type InventoryAdjustmentForm = {
 };
 
 const inventoryItemColumns =
-  "id,sku,name,manufacturer_id,description,location,image_url,dimensions,internal_notes,quantity_on_hand,quantity_damaged,quantity_nailed_down,unit_cost,msrp,active,created_at,updated_at";
+  "id,sku,name,manufacturer_id,description,location,image_url,dimensions,internal_notes,quantity_on_hand,quantity_damaged,quantity_nailed_down,unit_cost,msrp,active,created_at,updated_at,set_components:inventory_set_components!inventory_set_components_set_id_fkey(component_id,quantity)";
 
 const inventoryScanCodeColumns =
   "id,inventory_item_id,scan_code,code_type,created_at";
@@ -5205,6 +5207,8 @@ export default function Home() {
     return () => controller.abort();
   }, [inventoryView, session?.access_token, stockAvailabilityVersion, view]);
 
+  const inventoryById = useMemo(() => new Map(inventoryItems.map(item => [item.id,item])), [inventoryItems]);
+
   const filteredInventoryItems = useMemo(() => {
     const term = inventorySearch.trim().toLowerCase();
     const manufacturerNames = new Map(manufacturers.map(entry => [entry.id, entry.name]));
@@ -5212,7 +5216,7 @@ export default function Home() {
     return inventoryItems.filter((item) => {
       if (!inventoryView && item.active === false) return false;
       if (inventoryManufacturer && item.manufacturer_id !== inventoryManufacturer) return false;
-      if (inventoryOnHandOnly && numberOrZero(item.quantity_on_hand) <= 0) return false;
+      if (inventoryOnHandOnly && (inventoryView ? item.quantity_on_hand : sellableStock(item, inventoryById)) <= 0) return false;
       return !term || [
         item.sku,
         item.name,
@@ -5220,7 +5224,7 @@ export default function Home() {
         manufacturerNames.get(item.manufacturer_id ?? ""),
       ].filter(Boolean).join(" ").toLowerCase().includes(term);
     });
-  }, [inventoryItems, inventoryManufacturer, inventoryOnHandOnly, inventorySearch, inventoryView, manufacturers]);
+  }, [inventoryItems, inventoryById, inventoryManufacturer, inventoryOnHandOnly, inventorySearch, inventoryView, manufacturers]);
 
   const inventoryStats = useMemo(() => {
     const active = inventoryItems.filter(
@@ -9772,6 +9776,14 @@ export default function Home() {
     );
   }
 
+  function inventorySetContents(id: string | null) {
+    if (!id) return "";
+    return inventoryById.get(id)?.set_components?.map(part => {
+      const component = inventoryById.get(part.component_id);
+      return `${part.quantity} × ${component?.sku || component?.name || "Inventory component"}`;
+    }).join(", ") || "";
+  }
+
   function inventoryAvailableToCurrentSale(
     inventoryItemId: string
   ) {
@@ -9791,7 +9803,7 @@ export default function Home() {
       );
 
     return (
-      availableToSell(inventoryItem) + alreadyAllocatedToThisSale
+      sellableStock(inventoryItem, inventoryById) + alreadyAllocatedToThisSale
     );
   }
 
@@ -19146,6 +19158,12 @@ export default function Home() {
                 )}
               </div>
 
+              {inventoryView && <CreateInventorySet supabase={supabase} items={inventoryItems} onCreated={async id => {
+                await loadInventoryItems();
+                if (!supabase) return;
+                const {data,error} = await supabase.from("inventory_items").select(inventoryItemColumns).eq("id",id).single();
+                if (data && !error) await openInventoryItem(data as unknown as InventoryItem);
+              }}/>}
               <InventoryTagPrintQueue entries={tagPrintQueue} onChange={setTagPrintQueue}/>
               {inventoryView && showInventoryCount && <InventoryCountPanel supabase={supabase} items={inventoryItems}/>}
               {inventoryView && <div className="inventory-stat-grid">
@@ -19235,10 +19253,12 @@ export default function Home() {
                     </div>
 
                     {filteredInventoryItems.map(item => {
+                      const isSet = Boolean(item.set_components?.length);
                       const onHand = numberOrZero(item.quantity_on_hand);
+                      const available = isSet ? sellableStock(item, inventoryById) : onHand;
                       const onOrder = stockAvailability?.incoming[item.id] ?? 0;
                       const received = inventoryView ? stockAvailability?.receiptDates?.[item.id] : undefined;
-                      const status = onHand > 0 || stockAvailability
+                      const status = isSet ? (available > 0 ? "Available" : "Out of stock") : onHand > 0 || stockAvailability
                         ? stockStatus(onHand, onOrder)
                         : stockAvailabilityError ? "Unavailable" : "Checking…";
                       const row = (
@@ -19257,7 +19277,7 @@ export default function Home() {
                           <div>{inventoryManufacturerName(item.manufacturer_id)}</div>
                           <div>
                             <strong>{status}</strong>
-                            {onHand > 0 && <span> · {onHand.toLocaleString()}</span>}
+                            {available > 0 && <span> · {available.toLocaleString()}{isSet ? " sellable" : ""}</span>}
                             {onOrder > 0 && <span> · {onOrder.toLocaleString()}{onHand > 0 ? " on order" : ""}</span>}
                           </div>
                           {inventoryView && <>
@@ -22916,7 +22936,7 @@ export default function Home() {
               version={stockOrdersVersion}
               loading={stockOrdersLoading}
               error={stockOrdersError}
-              inventory={inventoryItems}
+              inventory={inventoryItems.filter(item => !item.set_components?.length)}
               manufacturers={manufacturers}
               openOrderId={openingStockOrderId}
               onOpenOrderHandled={()=>setOpeningStockOrderId(null)}
@@ -25284,13 +25304,16 @@ export default function Home() {
                           {(item.inventory_item_id || item.item_type === "Stock Item") && <div>
                             <label>Search stock<input type="search" value={stockSearches[item.local_id] || ""} placeholder="Search SKU, item name or manufacturer" onChange={e => setStockSearches(current => ({...current,[item.local_id]:e.target.value}))} /></label>
                             {item.inventory_item_id && <p>Selected: {inventoryItems.find(stock => stock.id === item.inventory_item_id)?.name || item.description} · {item.sku}</p>}
+                            {inventorySetContents(item.inventory_item_id) && <p>
+                              Components per set · {inventorySetContents(item.inventory_item_id)}
+                            </p>}
                             {(stockSearches[item.local_id] || "").trim() && (() => {
                               const term = stockSearches[item.local_id].trim().toLowerCase();
-                              const matches = inventoryItems.filter(stock => availableToSell(stock) > 0 && `${stock.sku || ""} ${stock.name} ${stock.description || ""} ${manufacturerName(stock.manufacturer_id)}`.toLowerCase().includes(term));
+                              const matches = inventoryItems.filter(stock => sellableStock(stock, inventoryById) > 0 && `${stock.sku || ""} ${stock.name} ${stock.description || ""} ${manufacturerName(stock.manufacturer_id)}`.toLowerCase().includes(term));
                               return <div style={{maxHeight:260,overflowY:"auto"}}>{matches.length ? matches.slice(0,30).map(chosen => <button type="button" className="secondary-button" key={chosen.id} onClick={() => {
                                 setQuoteItems(current => current.map(line => line.local_id !== item.local_id ? line : {...line,item_type:"Stock Item",inventory_item_id:chosen.id,manufacturer_id:chosen.manufacturer_id || "",sku:chosen.sku || "",description:chosen.description || chosen.name,image_url:chosen.image_url || "",purchasing_factor_snapshot:null,tariff_pct_snapshot:0,surcharge_pct_snapshot:0,msrp_at_grade:numberOrZero(chosen.msrp),unit_price:numberOrZero(chosen.msrp),discount_pct:0,expected_unit_cost:numberOrZero(chosen.unit_cost),quantity:"1"}));
                                 setStockSearches(current => ({...current,[item.local_id]:""}));
-                              }}>{chosen.sku || chosen.name} · {chosen.name} · {availableToSell(chosen)} available</button>) : <p>No available stock matches your search.</p>}{matches.length > 30 && <p>Showing 30 results. Refine your search to narrow the list.</p>}</div>;
+                              }}>{chosen.sku || chosen.name} · {chosen.name} · {sellableStock(chosen, inventoryById)} available</button>) : <p>No available stock matches your search.</p>}{matches.length > 30 && <p>Showing 30 results. Refine your search to narrow the list.</p>}</div>;
                             })()}
                             <small>Stock is allocated when the quote becomes a sales order.</small>
                           </div>}
@@ -26802,6 +26825,9 @@ export default function Home() {
                               : " • Inventory item linked";
                           })()}
                       </span>
+                      {inventorySetContents(item.inventory_item_id) && <span>
+                        Components per set · {inventorySetContents(item.inventory_item_id)}
+                      </span>}
                     </div>
 
                     {!isManufacturerCharge(item) && (
@@ -28220,6 +28246,20 @@ export default function Home() {
                       onChange={event=>{const file=event.target.files?.[0];if(file)void uploadInventoryImage(selectedInventoryItem.id,file);event.target.value=""}}/></label>
                     {inventoryPhotoBusy&&<span>Uploading image...</span>}
                   </div>
+                  {!!selectedInventoryItem.set_components?.length && <InventorySetStock
+                    key={selectedInventoryItem.id} supabase={supabase} item={selectedInventoryItem} items={inventoryItems}
+                    assembled={selectedInventoryItem.quantity_on_hand}
+                    available={sellableStock(selectedInventoryItem, inventoryById)}
+                    onChanged={async () => {
+                      if (!supabase) return;
+                      const {data,error} = await supabase.from("inventory_items").select(inventoryItemColumns).eq("id",selectedInventoryItem.id).single();
+                      await loadInventoryItems();
+                      if (data && !error) {
+                        const item = data as unknown as InventoryItem;
+                        setSelectedInventoryItem(item);
+                        await loadInventoryItemDetails(item.id);
+                      }
+                    }}/>}
                   <InventoryQrTag key={selectedInventoryItem.id} item={selectedInventoryItem} onQueue={queueInventoryTag}/>
                 </div>
                 {selectedInventoryItem.description && (
@@ -28377,7 +28417,7 @@ export default function Home() {
                         Manual stock changes stay auditable.
                       </span>
                     </div>
-                    <button
+                    {!selectedInventoryItem.set_components?.length && <button
                       type="button"
                       className="inventory-adjust-button"
                       onClick={() => {
@@ -28394,7 +28434,7 @@ export default function Home() {
                       }}
                     >
                       Adjust Stock
-                    </button>
+                    </button>}
                   </div>
 
                   {inventoryAdjustmentOpen && (
