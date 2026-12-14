@@ -1,12 +1,14 @@
 import {createClient} from "@supabase/supabase-js";
 import {DP_PDF_LOGO_DATA_URL} from "../../PdfBranding";
-import {notFound} from "next/navigation";
+import {notFound, redirect} from "next/navigation";
 import PrintButton from "./PrintButton";
 
 export const dynamic="force-dynamic";
-export default async function InventoryTearSheet({params}:{params:Promise<{id:string}>}){
+export default async function InventoryTearSheet({params, searchParams}:{params:Promise<{id:string}>; searchParams:Promise<{embed?:string|string[]}>}){
  const {id}=await params;
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))notFound();
+ // Printed Hub links land on the branded page, which embeds this same sheet.
+ if ((await searchParams).embed !== "1") redirect(`https://designerspatio.com/tags/i/${id}`);
  const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
  const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
  if(!url||!key)notFound();
