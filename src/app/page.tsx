@@ -2160,6 +2160,43 @@ function inventoryItemToForm(
   };
 }
 
+function inventoryCopyDraft(source: InventoryItem): InventoryItemForm {
+  const {name, manufacturer_id, description, finish, fabric, location, dimensions, unit_cost, msrp} = inventoryItemToForm(source);
+  return {...blankInventoryItemForm, name, manufacturer_id, description, finish, fabric, location, dimensions, unit_cost, msrp};
+}
+
+function InventoryCopyPicker({items, manufacturer, onPick}: {
+  items: InventoryItem[];
+  manufacturer: (id: string | null) => string;
+  onPick: (item: InventoryItem) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(false);
+  const terms = search.trim().toLowerCase().split(/\s+/);
+  return <div className="inventory-copy-picker">
+    <button type="button" className="modal-secondary" aria-expanded={open}
+      onClick={()=>setOpen(!open)}>{open ? "Close item search" : "Duplicate Existing Item"}</button>
+    {open && <>
+      <input autoFocus type="search" aria-label="Find inventory item to duplicate"
+        placeholder="Search SKU, name, manufacturer, finish or fabric"
+        value={search} onChange={e=>setSearch(e.target.value)}/>
+      <div key={search} className="inventory-copy-results">
+        {items.map(item=>{
+          const details = [manufacturer(item.manufacturer_id), item.finish, item.fabric, item.location,
+            item.set_components?.length ? "Set · details only" : "", item.active ? "" : "Inactive"].filter(Boolean).join(" · ");
+          const text = [item.sku,item.name,details].join(" ").toLowerCase();
+          if (!terms.every(term=>text.includes(term))) return null;
+          return <button key={item.id} type="button" onClick={()=>onPick(item)}>
+            <strong>{item.sku || "No SKU"} · {item.name}</strong>
+            <span>{details}</span>
+          </button>;
+        })}
+        <small>No matching items</small>
+      </div>
+    </>}
+  </div>;
+}
+
 function csvEscape(value: unknown) {
   const valueText = String(value ?? "");
   return `"${valueText.replaceAll('"', '""')}"`;
@@ -2632,6 +2669,7 @@ export default function Home() {
     useState<InventoryMode>("view");
   const [inventoryModalOpen, setInventoryModalOpen] =
     useState(false);
+  const [copySource, setCopySource] = useState<InventoryItem | null>(null);
   const [inventoryForm, setInventoryForm] =
     useState<InventoryItemForm>(blankInventoryItemForm);
   const [showInventoryCount,setShowInventoryCount] = useState(false);
@@ -12303,9 +12341,16 @@ export default function Home() {
     await loadInventoryItemDetails(item.id);
   }
 
-  function openNewInventoryItem() {
+  function startInventoryCopy(source: InventoryItem) {
+    if (inventoryMode === "new" && (inventoryPendingPhoto || (Object.keys(blankInventoryItemForm) as (keyof InventoryItemForm)[]).some(key => inventoryForm[key] !== blankInventoryItemForm[key]))
+        && !window.confirm("Replace the unsaved details in this form with the selected item’s details?")) return;
+    openNewInventoryItem(source);
+  }
+
+  function openNewInventoryItem(source: InventoryItem | null = null) {
+    setCopySource(source);
     setSelectedInventoryItem(null);
-    setInventoryForm(blankInventoryItemForm);
+    setInventoryForm(source ? inventoryCopyDraft(source) : blankInventoryItemForm);
     setInventoryPendingPhoto(null);
     setInventoryMode("new");
     setInventoryModalOpen(true);
@@ -12318,6 +12363,7 @@ export default function Home() {
   }
 
   function closeInventoryModal() {
+    setCopySource(null);
     setInventoryModalOpen(false);
     setSelectedInventoryItem(null);
     setInventoryMode("view");
@@ -12448,6 +12494,7 @@ export default function Home() {
           });
       }
 
+      setCopySource(null);
       setSelectedInventoryItem(created);
       setInventoryForm(inventoryItemToForm(created));
       setInventoryMode("view");
@@ -19207,7 +19254,7 @@ export default function Home() {
 
                     <button
                       className="page-primary"
-                      onClick={openNewInventoryItem}
+                      onClick={() => openNewInventoryItem()}
                     >
                       + New Inventory Item
                     </button>
@@ -28004,7 +28051,7 @@ export default function Home() {
             }
           }}
         >
-          <section className="inventory-modal">
+          <section className="inventory-modal" key={inventoryMode === "new" && copySource ? copySource.id : "inventory"}>
             <div className="modal-header">
               <div>
                 <div className="detail-kicker">
@@ -28033,6 +28080,14 @@ export default function Home() {
 
             {inventoryMode !== "view" ? (
               <>
+                {inventoryMode === "new" && !savingInventoryItem && (copySource ?
+                  <div className="inventory-edit-note">
+                    <strong>Copy of {copySource.sku || "No SKU"} · {copySource.name}</strong>
+                    <div>Enter the new SKU and starting quantity. Photos, notes and stock history stay with the original.
+                      {!!copySource.set_components?.length && " This creates a standalone item without set components."}</div>
+                  </div> :
+                  <InventoryCopyPicker items={inventoryItems} manufacturer={inventoryManufacturerName} onPick={startInventoryCopy}/>
+                )}
                 <div className="form-grid inventory-form-grid">
                   <FormField label="Item Name" wide>
                     <input
@@ -28049,6 +28104,8 @@ export default function Home() {
 
                   <FormField label="SKU">
                     <input
+                      autoFocus={inventoryMode === "new" && !!copySource}
+                      placeholder={inventoryMode === "new" && copySource ? "New SKU" : undefined}
                       value={inventoryForm.sku}
                       onChange={(event) =>
                         updateInventoryForm(
@@ -28741,6 +28798,11 @@ export default function Home() {
                     onClick={closeInventoryModal}
                   >
                     Close
+                  </button>
+                  <button type="button" className="modal-secondary"
+                    disabled={savingInventoryItem || inventoryPhotoBusy}
+                    onClick={()=>startInventoryCopy(selectedInventoryItem)}>
+                    Duplicate Item
                   </button>
                   <button
                     className="modal-primary"
@@ -35550,6 +35612,14 @@ const appCss = `
     color: #617887;
   }
 
+  .inventory-copy-picker { margin:14px 0; }
+  .inventory-copy-picker input { display:block; width:100%; margin:10px 0 4px; border:1px solid #adc6dd; border-radius:8px; padding:10px; }
+  .inventory-copy-results { max-height:230px; overflow:auto; background:#f4f8fc; border-radius:8px; }
+  .inventory-copy-results button { display:grid; gap:4px; width:100%; text-align:left; background:transparent; border:0; border-bottom:1px solid #dae4ed; padding:10px; color:#164473; cursor:pointer; }
+  .inventory-copy-results button:hover, .inventory-copy-results button:focus-visible { background:#dbeafe; }
+  .inventory-copy-results span { color:#526579; font-size:12px; }
+  .inventory-copy-results small { display:block; padding:12px; }
+  .inventory-copy-results button ~ small { display:none; }
   .inventory-modal {
     width: min(1020px,100%);
     max-height: 94vh;
