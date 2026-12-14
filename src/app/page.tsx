@@ -339,6 +339,26 @@ const quoteColumns =
 const quoteItemColumns =
   "id,item_type,com_ship_to,quote_id,inventory_item_id,manufacturer_id,sort_order,quantity,image_url,sku,description,finish,fabric_name,grade,additional_details,msrp_at_grade,discount_pct,unit_price,purchasing_factor_snapshot,tariff_pct_snapshot,surcharge_pct_snapshot,expected_unit_cost,commissionable";
 
+type LinkedStockSale = { sale: number; quantity: number; remaining: number; status: string };
+
+function StockSaleLabels({sales, full=false}:{sales?: LinkedStockSale[]; full?:boolean}) {
+  if (!sales?.length) return null;
+  const active = sales.filter(entry => entry.remaining > 0);
+  const visible = full ? sales : active.length ? active : sales.slice(0,1);
+  return <div style={{display:"grid",gap:3,marginTop:5,justifyItems:"start"}}>
+    {visible.map(entry => <span key={entry.sale} style={{
+      padding:"3px 6px",borderRadius:4,whiteSpace:"normal",overflowWrap:"anywhere",
+      fontSize:11,lineHeight:1.35,fontWeight:700,margin:0,
+      background:entry.remaining ? "#dbeafe" : "#edf2f5",color:entry.remaining ? "#164473" : "#536573"
+    }}>
+      {entry.remaining ? "On " : ""}SO-{entry.sale} · {entry.remaining
+        ? (entry.remaining === entry.quantity ? "Qty " + entry.quantity : entry.remaining + " of " + entry.quantity + " remaining")
+        : (entry.status === "Closed" ? "Closed" : "Posted out") + " · Qty " + entry.quantity}
+    </span>)}
+    {visible.length < sales.length && <small>+ {sales.length-visible.length} prior sales order{sales.length-visible.length===1?"":"s"}</small>}
+  </div>;
+}
+
 type SalesOrder = {
   id: string;
   sale_number: number;
@@ -2630,6 +2650,7 @@ export default function Home() {
   const [stockAvailability, setStockAvailability] = useState<{
     incoming: Record<string, number>;
     receiptDates?: Record<string, string>;
+    salesByItem?: Record<string, LinkedStockSale[]> | null;
   } | null>(null);
   const [stockAvailabilityError, setStockAvailabilityError] = useState("");
   const [stockAvailabilityVersion, setStockAvailabilityVersion] = useState(0);
@@ -5206,7 +5227,10 @@ export default function Home() {
     }).then(async (response) => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load stock availability.");
-      if (!controller.signal.aborted) setStockAvailability(data);
+      if (!controller.signal.aborted) {
+        setStockAvailability(data);
+        if (data.salesByItem == null) setStockAvailabilityError("Linked sales orders could not be loaded.");
+      }
     }).catch((error) => {
       if (!controller.signal.aborted) {
         setStockAvailabilityError(error instanceof Error ? error.message : "Could not load stock availability.");
@@ -19308,6 +19332,7 @@ export default function Home() {
                               <span>{item.sku || "No SKU"}{item.active === false ? " • Inactive" : ""}</span>
                               {item.finish && <span style={{display:"block"}}>Finish: {item.finish}</span>}
                               {item.fabric && <span style={{display:"block"}}>Fabric: {item.fabric}</span>}
+                              <StockSaleLabels sales={stockAvailability?.salesByItem?.[item.id]} full={!inventoryView}/>
                             </div>
                           </div>
                           <div>{inventoryManufacturerName(item.manufacturer_id)}</div>
@@ -28234,6 +28259,12 @@ export default function Home() {
                       selectedInventoryItem.manufacturer_id
                     )}
                   />
+                  {!!stockAvailability?.salesByItem?.[selectedInventoryItem.id]?.length && (
+                    <div style={{gridColumn:"1 / -1"}}>
+                      <strong>Linked sales orders</strong>
+                      <StockSaleLabels sales={stockAvailability.salesByItem[selectedInventoryItem.id]} full/>
+                    </div>
+                  )}
                   <DetailField label="Finish" value={selectedInventoryItem.finish || "—"}/>
                   <DetailField label="Fabric" value={selectedInventoryItem.fabric || "—"}/>
                   <DetailField
