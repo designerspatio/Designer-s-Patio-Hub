@@ -3137,7 +3137,7 @@ export async function POST(
 
       const payment =
         paymentData as HubVendorPayment;
-      if(payment.payment_method==="Account Credit")return NextResponse.json({error:"Account credits are non-cash. Record the vendor credit in QuickBooks; do not push it as a bank payment."},{status:400});
+      if(["Account Credit","Vendor Credit","Payment Discount"].includes(payment.payment_method||""))return NextResponse.json({error:"Record vendor credits and discounts separately in QuickBooks. Only actual payments can be pushed."},{status:400});
 
 
       if (

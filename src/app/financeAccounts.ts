@@ -8,7 +8,7 @@ export type ExpenseAccount = {
 export type ExpenseAccountDraft = Pick<ExpenseAccount, "name" | "payee" | "category">;
 export type ExpenseRecord = { payee: string; category: string | null; amount: number; expense_date: string };
 export type VendorBill = { id: string; manufacturer_id: string | null; status: string; total_amount: number };
-export type VendorPayment = { vendor_invoice_id: string; manufacturer_id: string | null; amount: number };
+export type VendorPayment = { payment_method?:string|null; vendor_invoice_id: string; manufacturer_id: string | null; amount: number };
 export const expenseKey = (value: string | null | undefined) => (value || "").trim().replace(/\s+/g, " ").toLowerCase();
 export function validateExpenseAccount(draft: ExpenseAccountDraft, existing: ExpenseAccount[]): string {
   const name = draft.name.trim(), payee = draft.payee.trim(), category = draft.category.trim();
@@ -48,7 +48,7 @@ export function summarizeVendors(bills: VendorBill[], payments: VendorPayment[],
     const bill = byInvoice.get(payment.vendor_invoice_id);
     // Attribute to the invoice manufacturer to avoid mismatched manufacturer snapshots.
     const id=bill?.manufacturer_id||payment.manufacturer_id||"__unassigned__";
-    row(id).paid+=Number(payment.amount)||0;
+    if(!["Account Credit","Vendor Credit","Payment Discount"].includes(payment.payment_method||"")) row(id).paid+=Number(payment.amount)||0;
   }
   return [...totals.values()].map(r=>({...r,invoiced:Math.round(r.invoiced*100)/100,paid:Math.round(r.paid*100)/100,open:Math.round(r.open*100)/100}))
     .sort((a,b)=>b.open-a.open || a.name.localeCompare(b.name));

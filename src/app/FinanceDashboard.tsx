@@ -1,5 +1,6 @@
 "use client";
 
+import {nonCash} from "./Payables";
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { dateAtOrAfter, numericAmount, remainingBalance, roundedMoney, type DashboardMode } from "./dashboardMode";
@@ -124,7 +125,7 @@ export default function FinanceDashboard(props: Props) {
   const ap = mode === "payables";
   const received30 = receipts.filter(payment => dateAtOrAfter(payment.payment_date, last30)).reduce((sum, payment) => sum + amount(payment.amount), 0);
   const receivedToday = receipts.filter(payment => payment.payment_date.slice(0, 10) === today).reduce((sum, payment) => sum + amount(payment.amount), 0);
-  const paid30 = props.vendorPayments.filter(payment => dateAtOrAfter(payment.payment_date, last30)).reduce((sum, payment) => sum + amount(payment.amount), 0);
+  const paid30 = props.vendorPayments.filter(payment => !nonCash(payment.payment_method) && dateAtOrAfter(payment.payment_date, last30)).reduce((sum, payment) => sum + amount(payment.amount), 0);
   const expenses30 = props.expenses.filter(expense => dateAtOrAfter(expense.expense_date, last30)).reduce((sum, expense) => sum + amount(expense.amount), 0);
   const billsDueSoon = outstandingBills.filter(row => row.invoice.due_date && row.invoice.due_date <= inSeven);
   const metrics = ap ? [
@@ -248,7 +249,7 @@ export default function FinanceDashboard(props: Props) {
                 const paid=props.vendorPayments.filter(payment=>payment.vendor_invoice_id===invoice.id).reduce((sum,payment)=>sum+amount(payment.amount),0);
                 return <button type="button" key={invoice.id} className={styles.invoiceLink} onClick={()=>props.onInvoice(invoice.id)}>
                   <span>{invoice.vendor_invoice_number || "Invoice #"+invoice.invoice_number} · {invoice.status}</span>
-                  <span>Invoiced {money(amount(invoice.total_amount))} · Paid {money(paid)} · Open {money(invoice.status==="Paid"?0:remainingBalance(amount(invoice.total_amount),paid))}</span>
+                  <span>Invoiced {money(amount(invoice.total_amount))} · Applied {money(paid)} · Open {money(invoice.status==="Paid"?0:remainingBalance(amount(invoice.total_amount),paid))}</span>
                 </button>;
               })}
               {props.invoices.filter(invoice => (invoice.manufacturer_id || "__unassigned__")===row.id && invoice.status!=="Void").length>30 && <p>Showing first 30 invoices. View Accounting for the full history.</p>}

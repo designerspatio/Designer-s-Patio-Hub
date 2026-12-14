@@ -1,5 +1,6 @@
 "use client";
 
+import { Alerts, VendorCredits, termsInfo, discountFor, localDay, nonCash } from "./Payables";
 import { AI_FINDER_ENABLED } from "./libraryFeatures";import { sourceError, poGroupKey, comPoShipping, type ItemSource } from "./itemSource";
 
 import {availableToSell,sellableStock,validateInventoryCounts,validateQuoteInventory,validateSalesOrderInventory} from "./inventoryAvailability";
@@ -1124,6 +1125,7 @@ type VendorInvoice = {
   vendor_invoice_number: string | null;
   manufacturer_id: string | null;
   purchase_order_id: string | null;
+  payment_terms: string|null;
   invoice_date: string | null;
   due_date: string | null;
   status: "Open" | "Approved" | "Paid" | "Void";
@@ -1144,6 +1146,9 @@ type VendorInvoice = {
 };
 
 type VendorPayment = {
+  vendor_credit_id: string|null;
+  discount_percent: number;
+  discount_for: string|null;
   id: string;
   vendor_invoice_id: string;
   manufacturer_id: string | null;
@@ -1161,6 +1166,7 @@ type VendorPayment = {
 };
 
 type VendorPaymentForm = {
+  discount?: string;
   payment_date: string;
   amount: string;
   payment_method: string;
@@ -1169,7 +1175,7 @@ type VendorPaymentForm = {
 };
 
 const vendorPaymentColumns =
-  "id,vendor_invoice_id,manufacturer_id,payment_date,amount,payment_method,reference,notes,qbo_bill_payment_id,qbo_sync_token,qbo_synced_at,created_by,created_at,updated_at";
+  "id,vendor_credit_id,discount_percent,discount_for,vendor_invoice_id,manufacturer_id,payment_date,amount,payment_method,reference,notes,qbo_bill_payment_id,qbo_sync_token,qbo_synced_at,created_by,created_at,updated_at";
 
 const vendorPaymentMethods = [
   "ACH",
@@ -1209,6 +1215,7 @@ type VendorInvoiceForm = {
   vendor_invoice_number: string;
   manufacturer_id: string;
   purchase_order_id: string;
+  payment_terms: string;
   invoice_date: string;
   due_date: string;
   status: "Open" | "Approved" | "Paid" | "Void";
@@ -1256,7 +1263,7 @@ type ExpenseForm = {
 };
 
 const vendorInvoiceColumns =
-  "id,invoice_number,vendor_invoice_number,manufacturer_id,purchase_order_id,invoice_date,due_date,status,merchandise_amount,freight_amount,tax_amount,other_amount,total_amount,invoice_file_path,status_before_paid,notes,qbo_bill_id,qbo_sync_token,qbo_synced_at,created_by,created_at,updated_at";
+  "id,invoice_number,vendor_invoice_number,manufacturer_id,purchase_order_id,payment_terms,invoice_date,due_date,status,merchandise_amount,freight_amount,tax_amount,other_amount,total_amount,invoice_file_path,status_before_paid,notes,qbo_bill_id,qbo_sync_token,qbo_synced_at,created_by,created_at,updated_at";
 
 const vendorInvoiceItemColumns =
   "id,vendor_invoice_id,purchase_order_item_id,sales_order_item_id,manufacturer_id,sort_order,quantity,sku,description,invoiced_unit_cost,extended_cost,notes,created_at,updated_at";
@@ -1268,6 +1275,7 @@ const blankVendorInvoiceForm: VendorInvoiceForm = {
   vendor_invoice_number: "",
   manufacturer_id: "",
   purchase_order_id: "",
+  payment_terms: "",
   invoice_date: todayISO(),
   due_date: "",
   status: "Open",
@@ -1300,6 +1308,7 @@ function vendorInvoiceToForm(
     manufacturer_id: invoice.manufacturer_id || "",
     purchase_order_id:
       invoice.purchase_order_id || "",
+    payment_terms: invoice.payment_terms || "",
     invoice_date: invoice.invoice_date || todayISO(),
     due_date: invoice.due_date || "",
     status: invoice.status || "Open",
@@ -3851,21 +3860,30 @@ export default function Home() {
 
     setAccountingLoading(true);
 
+    const allRows = async <T,>(page:(start:number)=>PromiseLike<{data:T[]|null;error:{message:string}|null}>)=>{
+      const data:T[]=[];
+      for(let start=0;;start+=500){
+        const result=await page(start);
+        if(result.error)return {data,error:result.error};
+        data.push(...(result.data||[]));
+        if((result.data?.length||0)<500)return {data,error:null};
+      }
+    };
     const [
       invoiceResult,
       vendorPaymentResult,
       expenseResult,
     ] = await Promise.all([
-      supabase
+      allRows(start=>supabase!
         .from("vendor_invoices")
         .select(vendorInvoiceColumns)
         .order("invoice_date", { ascending: false })
-        .order("invoice_number", { ascending: false }),
-      supabase
+        .order("invoice_number", { ascending: false }).order("id").range(start,start+499)),
+      allRows(start=>supabase!
         .from("vendor_payments")
         .select(vendorPaymentColumns)
         .order("payment_date", { ascending: false })
-        .order("created_at", { ascending: false }),
+        .order("created_at", { ascending: false }).order("id").range(start,start+499)),
       supabase
         .from("expenses")
         .select(expenseColumns)
@@ -5096,7 +5114,7 @@ export default function Home() {
       0
     );
 
-    const paid = vendorPayments.reduce(
+    const paid = vendorPayments.filter(p=>!nonCash(p.payment_method)).reduce(
       (sum, payment) =>
         sum + numberOrZero(payment.amount),
       0
@@ -16100,7 +16118,7 @@ export default function Home() {
             },
             {
               key: "paid",
-              label: "Paid",
+            label: "Applied",
               align: "right",
             },
             {
@@ -16566,7 +16584,7 @@ export default function Home() {
     setEditingVendorPaymentId(null);
     setVendorPaymentForm({
       ...blankVendorPaymentForm,
-      payment_date: todayISO(),
+      payment_date: localDay(),
       amount:
         selectedVendorInvoiceBalance > 0
           ? selectedVendorInvoiceBalance.toFixed(2)
@@ -16642,9 +16660,18 @@ export default function Home() {
     }
 
     if(editingVendorPaymentId&&vendorPayments.find(p=>p.id===editingVendorPaymentId)?.payment_method==="Account Credit"){window.alert("Manage account-credit applications from their warranty claim.");return;}
-    const amount = numberOrZero(
-      vendorPaymentForm.amount
-    );
+    const gross=Number(vendorPaymentForm.amount);
+    const pct=Number(vendorPaymentForm.discount||0);
+    if(!Number.isFinite(gross)||Math.abs(gross*100-Math.round(gross*100))>0.00001||
+       !Number.isFinite(pct)||pct<0||pct>=100||Math.abs(pct*1000-Math.round(pct*1000))>0.00001){
+      window.alert("Use dollars and cents and a percentage from 0 to under 100 with up to three decimal places.");return;
+    }
+    const {net:amount,saved}=discountFor(gross,pct);
+    if(pct>0&&saved<=0){window.alert("The discount must be at least one cent.");return;}
+    const deadline=termsInfo(selectedVendorInvoice.payment_terms,selectedVendorInvoice.invoice_date||"").deadline;
+    if(pct>0&&deadline&&vendorPaymentForm.payment_date>deadline&&!window.confirm("The terms discount expired on "+deadline+". Apply this discount anyway?"))return;
+
+
 
     if (amount <= 0) {
       window.alert(
@@ -16678,7 +16705,7 @@ export default function Home() {
     );
 
     if (
-      paidWithoutCurrent + amount >
+      paidWithoutCurrent + gross >
       invoiceTotal + 0.005
     ) {
       window.alert(
@@ -16702,6 +16729,7 @@ export default function Home() {
         null,
       payment_date:
         vendorPaymentForm.payment_date,
+      discount_percent:pct,discount_base:pct?gross:null,
       amount,
       payment_method:
         vendorPaymentForm.payment_method ||
@@ -16782,6 +16810,7 @@ export default function Home() {
     }
 
     const confirmed = window.confirm(
+      payment.vendor_credit_id ? "Return this amount to the available vendor credit and reopen the bill balance?" : payment.discount_percent ? "Delete this payment and reverse its linked discount?" :
       `Delete the ${money(
         payment.amount
       )} vendor payment dated ${
@@ -17449,7 +17478,7 @@ export default function Home() {
     setVendorInvoiceMode("new");
     setVendorInvoiceForm({
       ...blankVendorInvoiceForm,
-      invoice_date: todayISO(),
+      invoice_date: localDay(),
     });
     setVendorInvoiceItems([]);
     setAccountingPoItems([]);
@@ -17504,10 +17533,23 @@ export default function Home() {
     field: keyof VendorInvoiceForm,
     value: string
   ) {
-    setVendorInvoiceForm((current) => ({
-      ...current,
-      [field]: value,
-    }));
+    setVendorInvoiceForm(current=>{
+      const next={...current,[field]:value};
+      if(field==="payment_terms"||field==="invoice_date"||field==="manufacturer_id"){
+        if(field==="manufacturer_id"){
+          next.purchase_order_id="";
+          next.payment_terms=manufacturers.find(m=>m.id===value)?.terms||"";
+        }
+        const prior=termsInfo(current.payment_terms,current.invoice_date).due;
+        const due=termsInfo(next.payment_terms,next.invoice_date).due;
+        if(field==="manufacturer_id"||!current.due_date||current.due_date===prior||field==="payment_terms"&&due)
+          next.due_date=due;
+      }
+      return next;
+    });
+
+
+
   }
 
   async function selectInvoicePurchaseOrder(
@@ -17517,13 +17559,15 @@ export default function Home() {
       (order) => order.id === purchaseOrderId
     );
 
-    setVendorInvoiceForm((current) => ({
-      ...current,
-      purchase_order_id: purchaseOrderId,
-      manufacturer_id:
-        po?.manufacturer_id ||
-        current.manufacturer_id,
-    }));
+    if(po?.manufacturer_id && po.manufacturer_id!==vendorInvoiceForm.manufacturer_id)
+      updateVendorInvoiceForm("manufacturer_id",po.manufacturer_id);
+    setVendorInvoiceForm(current=>({...current,purchase_order_id:purchaseOrderId}));
+
+
+
+
+
+
 
     if (purchaseOrderId) {
       await loadAccountingPoItems(purchaseOrderId);
@@ -17705,6 +17749,7 @@ export default function Home() {
         vendorInvoiceForm.manufacturer_id,
       purchase_order_id:
         vendorInvoiceForm.purchase_order_id || null,
+      payment_terms:vendorInvoiceForm.payment_terms.trim()||null,
       invoice_date:
         vendorInvoiceForm.invoice_date ||
         todayISO(),
@@ -18789,6 +18834,10 @@ export default function Home() {
 
   const canEditQuoteFinancials = canManageQuoteFinancials(profile, session?.user?.id);
   const dashboardMode = dashboardModeForProfile(profile);
+  const apTerms=termsInfo(selectedVendorInvoice?.payment_terms,selectedVendorInvoice?.invoice_date||"");
+  const draftTerms=termsInfo(vendorInvoiceForm.payment_terms,vendorInvoiceForm.invoice_date);
+  const paymentPreview=discountFor(numberOrZero(vendorPaymentForm.amount),numberOrZero(vendorPaymentForm.discount));
+  const billAlerts=<Alerts key={session.user.id} db={supabase} user={session.user.id} bills={vendorInvoices} totals={vendorPaymentTotalsByInvoice} vendors={manufacturers} open={invoice=>void openVendorInvoice(invoice as VendorInvoice)}/>;
   const canManageStockOrders = ["Owner","Manager","Assistant Manager","Shipping / Accounting"].includes(profile?.role||"");
 
   // Reuse the original saved workspace, placed beneath the owner KPIs for Geneva.
@@ -20737,6 +20786,10 @@ export default function Home() {
                 </section>
               )}
 
+              {accountingSection==="invoices" && <>
+                {billAlerts}
+                <VendorCredits db={supabase} vendors={manufacturers} entries={vendorPayments} refresh={loadAccounting}/>
+              </>}
               {accountingSection !== "quickbooks" && (
                 <div className="accounting-data-wrap">
               <div className="search-card">
@@ -20822,7 +20875,7 @@ export default function Home() {
                                       invoice.id
                                     ]
                                   ) > 0
-                                    ? ` • Paid ${money(
+                                    ? ` • Applied ${money(
                                         numberOrZero(
                                           vendorPaymentTotalsByInvoice[
                                             invoice.id
@@ -21689,6 +21742,7 @@ export default function Home() {
 
 
           <div hidden={view !== "dashboard"}>
+            {view==="dashboard" && dashboardMode==="payables" && billAlerts}
             {dashboardMode === "administrative" ? <>
               <TimeClockPanel supabase={supabase} userId={session.user.id} />
               <header className="panel-header"><div><div className="panel-eyebrow">ADMINISTRATION</div><h1>Good to see you, {firstName}.</h1><p>Your daily checklist, notes and shipping follow-through.</p></div></header>
@@ -29255,12 +29309,12 @@ export default function Home() {
                           "manufacturer_id",
                           event.target.value
                         );
-                        setVendorInvoiceForm((current) => ({
-                          ...current,
-                          manufacturer_id:
-                            event.target.value,
-                          purchase_order_id: "",
-                        }));
+
+
+
+
+
+
                         setAccountingPoItems([]);
                       }}
                     >
@@ -29362,6 +29416,12 @@ export default function Home() {
                     />
                   </FormField>
 
+                    <FormField label="Payment terms">
+                      <input list="ap-terms" value={vendorInvoiceForm.payment_terms} placeholder="Net 30 or 2% 10 Net 30"
+                        onChange={e=>updateVendorInvoiceForm("payment_terms",e.target.value)}/>
+                      <datalist id="ap-terms">{["Due on receipt","Net 10","Net 15","Net 30","Net 45","Net 60","Net 90","1% 10 Net 30","2% 10 Net 30"].map(t=><option key={t} value={t}/>)}</datalist>
+                      <small>{draftTerms.deadline?draftTerms.pct+"% through "+draftTerms.deadline:!draftTerms.due?"Custom terms • enter the due date manually":"Due date calculated from invoice date"}</small>
+                    </FormField>
                   <FormField label="Due Date">
                     <input
                       type="date"
@@ -29643,6 +29703,7 @@ export default function Home() {
                     label="Invoice Date"
                     value={selectedVendorInvoice.invoice_date}
                   />
+                  <DetailField label="Payment terms" value={selectedVendorInvoice.payment_terms||"—"}/>
                   <DetailField
                     label="Due Date"
                     value={selectedVendorInvoice.due_date}
@@ -29777,6 +29838,9 @@ export default function Home() {
                   </div>
                 </section>
 
+                {selectedVendorInvoice.status!=="Void" && selectedVendorInvoiceBalance>0 && !vendorPaymentFormOpen &&
+                  <VendorCredits key={selectedVendorInvoice.id} db={supabase} vendors={manufacturers} entries={vendorPayments} bill={selectedVendorInvoice}
+                    balance={selectedVendorInvoiceBalance} refresh={async()=>{await loadAccounting();await refreshSelectedVendorInvoice(selectedVendorInvoice.id)}}/>}
                 <section className="vendor-payment-panel">
                   <div className="vendor-payment-heading">
                     <div>
@@ -29811,7 +29875,7 @@ export default function Home() {
                       </strong>
                     </div>
                     <div>
-                      <span>PAID</span>
+                      <span>PAID + CREDITS + DISCOUNTS</span>
                       <strong>
                         {money(
                           selectedVendorInvoicePaid
@@ -29870,7 +29934,7 @@ export default function Home() {
                         </label>
 
                         <label>
-                          <span>Amount</span>
+                          <span>{editingVendorPaymentId?"Amount":"Amount before discount"}</span>
                           <input
                             inputMode="decimal"
                             value={
@@ -29888,6 +29952,18 @@ export default function Home() {
                             placeholder="0.00"
                           />
                         </label>
+                        {!editingVendorPaymentId && <>
+                          <label><span>Payment discount (%)</span>
+                            <input type="number" min="0" max="99.999" step="0.001" placeholder="0" value={vendorPaymentForm.discount||""}
+                             onChange={e=>setVendorPaymentForm({...vendorPaymentForm,discount:e.target.value})}/>
+                          </label>
+                          <div style={{gridColumn:"1 / -1",padding:10,background:"#eaf4fc",borderRadius:8}}>
+                            {apTerms.deadline&&<div>{apTerms.pct}% through {apTerms.deadline} {" "}
+                              {vendorPaymentForm.payment_date<=apTerms.deadline?<button type="button" className="modal-secondary" onClick={()=>setVendorPaymentForm({...vendorPaymentForm,discount:String(apTerms.pct)})}>Apply {apTerms.pct}%</button>:"Discount deadline passed"}</div>}
+                            <strong>Pay vendor {money(paymentPreview.net)}</strong> · Discount {money(paymentPreview.saved)} · Balance after payment {money(selectedVendorInvoiceBalance-numberOrZero(vendorPaymentForm.amount))}
+                            {paymentPreview.saved>0&&<p>Only the net payment goes to QuickBooks. Record the discount separately there.</p>}
+                          </div>
+                        </>}
 
                         <label>
                           <span>Method</span>
@@ -30054,6 +30130,11 @@ export default function Home() {
                                   </span>
                                 )}
 
+                                {nonCash(payment.payment_method)?<>
+                                  <span>Non-cash · Record separately in QuickBooks</span>
+                                  {payment.vendor_credit_id?<button type="button" onClick={()=>void deleteVendorPayment(payment)}>Unapply credit</button>:
+                                   <small>{payment.discount_for?"Reverse with the original payment":"Manage in Claims"}</small>}
+                                </>:<>
                                 {!payment.qbo_bill_payment_id &&
                                   selectedVendorInvoice.qbo_bill_id && (
                                     <button
@@ -30078,6 +30159,8 @@ export default function Home() {
                                     </button>
                                   )}
 
+                                {!payment.qbo_bill_payment_id&&<>
+                                {!payment.discount_percent&&
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -30087,7 +30170,8 @@ export default function Home() {
                                   }
                                 >
                                   Edit
-                                </button>
+                                </button>}
+                                
                                 <button
                                   type="button"
                                   className="danger"
@@ -30099,6 +30183,8 @@ export default function Home() {
                                 >
                                   Delete
                                 </button>
+                                </>}
+                                </>}
                               </div>
 
                               {(payment.qbo_synced_at ||
@@ -30116,7 +30202,7 @@ export default function Home() {
                                 </div>
                               )}
 
-                              {!payment.qbo_bill_payment_id &&
+                              {!nonCash(payment.payment_method) && !payment.qbo_bill_payment_id &&
                                 !selectedVendorInvoice.qbo_bill_id && (
                                   <div className="accounting-qbo-row-note pending">
                                     Push the Vendor Invoice Bill
