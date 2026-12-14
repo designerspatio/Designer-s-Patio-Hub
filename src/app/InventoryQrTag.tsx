@@ -7,7 +7,7 @@ import {DP_PDF_LOGO_DATA_URL} from "./PdfBranding";
 export type QrItem = {id:string; name:string; sku?:string|null; msrp:number; dimensions?:string|null; quantity_on_hand?:number};
 export type TagQueueEntry = {item: QrItem; copies: number};
 
-export const publicInventoryUrl = (id: string) => `https://designer-s-patio-hub.vercel.app/i/${encodeURIComponent(id)}`;
+export const publicInventoryUrl = (id: string) => `https://designerspatio.com/tags/i/${encodeURIComponent(id)}`;
 
 const maxCopies = 200;
 const copiesInRange = (value: number) => Math.max(1, Math.min(maxCopies, Math.trunc(value) || 1));
