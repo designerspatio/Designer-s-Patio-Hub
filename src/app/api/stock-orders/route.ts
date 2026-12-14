@@ -239,6 +239,38 @@ async function receive(admin:SupabaseClient,bucket:Store,body:{
   await bucket.remove([lock]);
  }
 }
+type StockSale = { sale: number; quantity: number; remaining: number; status: string };
+async function stockSalesByItem(admin: SupabaseClient) {
+ const byItem: Record<string, StockSale[]> = {};
+ for (let start = 0; ; start += 500) {
+  const {data,error} = await admin.from("sales_order_items")
+   .select("inventory_item_id,quantity,posted_out_quantity,sales_orders!inner(sale_number,status)")
+   .not("inventory_item_id","is",null).eq("fulfillment_method","Inventory")
+   .order("id").range(start,start+499);
+  if (error) throw new HttpError("Could not load linked stock sales.",503);
+  for (const line of data ?? []) {
+   const order = Array.isArray(line.sales_orders) ? line.sales_orders[0] : line.sales_orders;
+   if (!order || /^(cancelled|canceled|void|voided)$/i.test(order.status)) continue;
+   const qty = number(line.quantity);
+   if (qty <= 0) continue;
+   const entries = byItem[line.inventory_item_id] ??= [];
+   let entry = entries.find(e=>e.sale===order.sale_number);
+   if (!entry) {
+    entry = {sale:order.sale_number,quantity:0,remaining:0,status:order.status};
+    entries.push(entry);
+   }
+   entry.quantity += qty;
+   if (!/^(closed|shipped|posted|delivered)$/i.test(order.status))
+    entry.remaining += Math.max(0,qty-number(line.posted_out_quantity));
+  }
+  if ((data?.length ?? 0)<500) break;
+ }
+ for (const entries of Object.values(byItem)) {
+  entries.sort((a,b)=>Number(b.remaining>0)-Number(a.remaining>0)||b.sale-a.sale);
+ }
+ return byItem;
+}
+
 async function latestInventoryReceipts(admin: SupabaseClient) {
  const receipts: Record<string, string> = {};
  for (let start = 0; ; start += 1000) {
@@ -269,12 +301,13 @@ export async function GET(request:Request) {
    const bucket = admin.storage.from(BUCKET);
    const {data: bucketInfo, error} = await admin.storage.getBucket(BUCKET);
    if (error && !missing(error)) throw new HttpError("Could not check incoming stock.", 503);
-   const [saved, received, receiptDates] = await Promise.all([
+   const [saved, received, receiptDates, salesByItem] = await Promise.all([
     bucketInfo ? catalog(bucket) : {orders: []},
     bucketInfo ? readReceipts(admin) : {},
     view === "inventory" ? latestInventoryReceipts(admin) : undefined,
+    stockSalesByItem(admin).catch(() => null),
    ]);
-   return response({incoming: incomingStockByItem(saved.orders, received), receiptDates});
+   return response({incoming: incomingStockByItem(saved.orders, received), receiptDates, salesByItem});
   }
   const {admin}=await authenticated(request);
   const bucket=await store(admin);
