@@ -21,6 +21,10 @@ export default function TimeClockPanel({supabase,userId,owner=false}:Props){
  const [history,setHistory]=useState<ClockAdjustment[]>([]);
  const [showHistory,setShowHistory]=useState(false);
  const [correction,setCorrection]=useState<Correction|null>(null);
+ const showEditor=useCallback((dialog:HTMLDialogElement|null)=>{
+  if(dialog&&!dialog.open)dialog.showModal();
+ },[]);
+ function cancelEditor(){if(!busy){setCorrection(null);setError("");}}
  const [loading,setLoading]=useState(true);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState("");
@@ -161,7 +165,7 @@ export default function TimeClockPanel({supabase,userId,owner=false}:Props){
     </>}
    </div>
   </div>}
-  {error&&<p role="alert" className={styles.error}>{error}</p>}
+  {error&&!correction&&<p role="alert" className={styles.error}>{error}</p>}
   {notice&&<p role="status" className={styles.notice}>{notice}</p>}
   <div className={styles.stats}><div><small>WORK PERIODS</small><strong>{(isOwner&&allView?allRows:visible).filter(x=>x.kind==="work").length}</strong></div><div><small>UNPAID BREAKS</small><strong>{Math.round(isOwner&&allView?allRows.filter(x=>x.kind==="break").reduce((sum,row)=>sum+Math.max(0,Math.min(end,now,Date.parse(row.ended_at||new Date(now).toISOString()))-Math.max(start,Date.parse(row.started_at)))/60000,0):breaks)} min</strong></div><div><small>TOTAL HOURS</small><strong>{formatHours(isOwner&&allView?allTotalHours:total)}</strong></div></div>
   <div className={styles.titleRow}><h3>Weekly Timecard</h3>{isOwner&&!allView&&<button type="button" disabled={busy} onClick={()=>editRow()}>+ Add Missing Shift</button>}</div>
@@ -200,7 +204,10 @@ export default function TimeClockPanel({supabase,userId,owner=false}:Props){
     </table></div>}
   </section>}
   <div className={styles.days}>{Array.from({length:7},(_,i)=>{const day=addDays(week,i);const from=Date.parse(chicagoToIso(day+"T00:00")!);const to=Date.parse(chicagoToIso(addDays(day,1)+"T00:00")!);return <div key={day}><small>{new Date(day+"T12:00:00Z").toLocaleDateString("en-US",{timeZone:"UTC",weekday:"short"})}</small><strong>{formatHours(workedHours(isOwner&&allView?allRows:rows,from,to,now))}</strong></div>;})}</div>
-  {isOwner&&!allView&&correction&&<div className={styles.editor}><h3>{correction.id?"Correct Existing Punch":"Add Missing Shift"}</h3>
+  {isOwner&&!allView&&correction&&<dialog ref={showEditor} className={styles.editor}
+   style={{margin:"auto",width:"min(760px, 94vw)",maxHeight:"90dvh",boxSizing:"border-box",overflow:"auto",color:"inherit",boxShadow:"0 12px 48px #102d4950"}}
+   aria-labelledby="punch-editor-title" onCancel={event=>{event.preventDefault();cancelEditor();}}>
+   <h3 id="punch-editor-title">{correction.id?"Correct Existing Punch":"Add Missing Shift"} — {CLOCK_EMPLOYEES.find(person=>person.id===employee)?.name}</h3>
    <p className={styles.editorHelp}>{correction.id
       ?"Edit the original clock-in or clock-out time. This replaces the time displayed on the timecard; the original values remain in Geneva's correction audit history."
       :"Create a new work or break period that was never recorded. This does not replace an existing punch, and overlapping time periods are prevented."}</p>
@@ -210,8 +217,9 @@ export default function TimeClockPanel({supabase,userId,owner=false}:Props){
     <label>End (Dallas time)<input type="datetime-local" value={correction.end} onChange={e=>setCorrection({...correction,end:e.target.value})}/></label>
     <label className={styles.reason}>Reason for correction<textarea rows={2} value={correction.reason} onChange={e=>setCorrection({...correction,reason:e.target.value})} placeholder="Missed clock-in / clock-out"/></label>
    </div>
-   <div className={styles.buttons}><button className={styles.primary} type="button" disabled={busy} onClick={()=>void saveCorrection(correction.id?"edit":"add")}>{correction.id?"Save Corrected Punch":"Add Missing Shift"}</button>{correction.id&&<button type="button" disabled={busy} onClick={()=>void saveCorrection("remove")}>Remove Entry</button>}<button type="button" disabled={busy} onClick={()=>setCorrection(null)}>Cancel</button></div>
-  </div>}
+   {error&&<p role="alert" className={styles.error}>{error}</p>}
+   <div className={styles.buttons}><button className={styles.primary} type="button" disabled={busy} onClick={()=>void saveCorrection(correction.id?"edit":"add")}>{correction.id?"Save Corrected Punch":"Add Missing Shift"}</button>{correction.id&&<button type="button" disabled={busy} onClick={()=>void saveCorrection("remove")}>Remove Entry</button>}<button type="button" disabled={busy} onClick={cancelEditor}>Cancel</button></div>
+  </dialog>}
   {isOwner&&<div className={styles.audit}><button type="button" onClick={()=>setShowHistory(!showHistory)}>{showHistory?"Hide":"View"} Correction History ({history.length})</button>{showHistory&&(history.length?history.map(x=><p key={x.id}>{new Date(x.corrected_at).toLocaleString("en-US",{timeZone:CLOCK_TZ})} · {x.action.toUpperCase()} · {x.reason}</p>):<p>No corrections for this employee.</p>)}</div>}
  </section>;
 }
