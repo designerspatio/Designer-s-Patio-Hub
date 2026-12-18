@@ -3080,6 +3080,58 @@ export default function Home() {
   const quoteItems = useMemo(() => syncManufacturerCharges(rawQuoteItems, manufacturers), [rawQuoteItems, manufacturers]);
   const [savingQuote, setSavingQuote] = useState(false);
 
+  type QuoteBackup = {key:string; id:string; at:number; form:QuoteForm; items:QuoteItem[]; quote:Quote|null};
+  const backupPrefix = session?.user?.id ? "dp.quote.v1."+session.user.id+"." : "";
+  const [backupKey,setBackupKey] = useState("");
+  const [draftId,setDraftId] = useState("");
+  const [recoveries,setRecoveries] = useState<QuoteBackup[]>([]);
+  const [quoteNotice,setQuoteNotice] = useState("");
+  const [backupFailed,setBackupFailed] = useState(false);
+  const quoteSavingRef = useRef(false);
+  const quoteLoadRef = useRef(0);
+  const [loadingLines,setLoadingLines] = useState(false);
+  const [linesFailed,setLinesFailed] = useState(false);
+  const editorSnapshot = useMemo(()=>JSON.stringify({form:quoteForm,items:rawQuoteItems}),[quoteForm,rawQuoteItems]);
+  const dirtyQuote = quoteEditorOpen && !loadingLines && !linesFailed && editorSnapshot!==quoteSavedSnapshot;
+  function beginQuoteSession(id:string) {
+    quoteLoadRef.current++;
+    setLoadingLines(false);setLinesFailed(false);
+    setQuoteNotice("");setBackupFailed(false);
+    setDraftId(id);setBackupKey(backupPrefix+newLocalId());
+    setQuoteSavedSnapshot("");
+  }
+  useEffect(()=>{
+    if(!backupPrefix || quoteEditorOpen || view!=="quotes")return;
+    const found:QuoteBackup[]=[];
+    try {
+      for(const key of Object.keys(localStorage).filter(k=>k.startsWith(backupPrefix))){
+        try {
+          const b=JSON.parse(localStorage.getItem(key)||"null");
+          if(b?.key===key && b.form && Array.isArray(b.items))found.push(b);
+        }catch{}
+      }
+    }catch{}
+    setRecoveries(found.sort((a,b)=>b.at-a.at));
+  },[backupPrefix,quoteEditorOpen,view]);
+  useEffect(()=>{
+    if(!dirtyQuote || !backupPrefix || !backupKey.startsWith(backupPrefix))return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true;};
+    window.addEventListener("beforeunload",warn);
+    try {
+      const backup:QuoteBackup={key:backupKey,id:draftId,at:Date.now(),form:quoteForm,items:rawQuoteItems,quote:selectedQuote};
+      localStorage.setItem(backupKey,JSON.stringify(backup));
+      setBackupFailed(false);
+    } catch {setBackupFailed(true);}
+    return ()=>window.removeEventListener("beforeunload",warn);
+  },[dirtyQuote,backupPrefix,backupKey,draftId,quoteForm,rawQuoteItems,selectedQuote]);
+  function restoreQuoteBackup(b:QuoteBackup){
+    resetQuoteEditor();
+    setBackupKey(b.key);setDraftId(b.id);setSelectedQuote(b.quote);
+    setQuoteForm(b.form);setQuoteItems(b.items);setQuoteEditorOpen(true);
+    setQuoteNotice("Recovered local changes. Review and save to the Hub.");
+  }
+
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -7115,11 +7167,12 @@ export default function Home() {
   }
 
   function resetQuoteEditor() {
+    beginQuoteSession(crypto.randomUUID());setQuoteSplitOpen(false);
     setSelectedQuote(null);
     setQuoteNewClientOpen(false);
     setQuoteNewClientError("");
     setQuoteNewClientDuplicateId("");
-    setQuoteForm({
+    const initialForm:QuoteForm={
       client_id: "",
       salesperson_user_id: defaultQuoteSalesperson(null,profile?.id),
       status: "Draft",
@@ -7137,8 +7190,11 @@ export default function Home() {
       notes: writeChargeSettings("", {status:"In-state",rate:"8.25",taxFreight:false,manualTax:"0",charges:[]}),
       freight_amount: "0",
       adjustment_amount: "0",
-    });
-    setQuoteItems([blankQuoteItem(0)]);
+    };
+    const initialItems=[blankQuoteItem(0)];
+    setQuoteForm(initialForm);
+    setQuoteSavedSnapshot(JSON.stringify({form:initialForm,items:initialItems}));
+    setQuoteItems(initialItems);
   }
 
   function openNewQuote() {
@@ -7192,6 +7248,7 @@ export default function Home() {
 
   async function openQuote(quote: Quote) {
     if (!supabase) return;
+    beginQuoteSession(quote.id);const ticket=quoteLoadRef.current;setLoadingLines(true);setQuoteItems([]);
     setQuoteNewClientOpen(false);
     setQuoteNewClientError("");
 
@@ -7225,17 +7282,15 @@ export default function Home() {
 
     setQuoteEditorOpen(true);
     setMessage("");
+    try {
 
     const { data, error } = await supabase
       .from("quote_items")
       .select(quoteItemColumns)
       .eq("quote_id", quote.id)
       .order("sort_order", { ascending: true });
-
-    if (error) {
-      setMessage(`Could not load quote items: ${error.message}`);
-      return;
-    }
+    if(ticket!==quoteLoadRef.current)return;
+    if(error)throw error;
 
     const loadedItems = (data || []).map((rawItem) => {
       const item = rawItem as Omit<QuoteItem, "local_id">;
@@ -7276,10 +7331,16 @@ export default function Home() {
     const editorItems = loadedItems.length ? loadedItems : [blankQuoteItem(0)];
     setQuoteItems(editorItems);
     setQuoteSavedSnapshot(JSON.stringify({form:loadedForm,items:editorItems}));
+    }catch(e){
+      if(ticket!==quoteLoadRef.current)return;
+      setLinesFailed(true);setQuoteNotice("Could not load items. Close and reopen this quote. "+((e as Error).message||""));
+    }finally{if(ticket===quoteLoadRef.current)setLoadingLines(false);}
   }
 
   function closeQuoteEditor() {
     if (savingQuote || quoteNewClientSaving || quoteSplitBusy) return;
+    if(dirtyQuote && !window.confirm(backupFailed?"No backup available. Close and lose these changes?":"Close without saving to the Hub? You can recover changes under Quotes in this browser."))return;
+    quoteLoadRef.current++;
     setQuoteNewClientOpen(false);
     setQuoteEditorOpen(false);
     setSelectedQuote(null);
@@ -8930,20 +8991,15 @@ export default function Home() {
   }
 
   async function saveQuote() {
-    if (!supabase) return;
-    const itemSourceError = sourceError(quoteItems);
-    if (itemSourceError) { setMessage(itemSourceError); return; }
-    const chargeError = validateChargeSettings(quoteForm.notes);
-    if (chargeError) { setMessage(chargeError); return; }
-
-    if (!quoteForm.client_id) {
-      setMessage("Choose a client before saving the quote.");
-      return;
-    }
-
-    setSavingQuote(true);
-    setMessage("");
-
+    if(quoteSavingRef.current || loadingLines || linesFailed)return;
+    quoteSavingRef.current=true;
+    setQuoteNotice("");
+    try {
+      if(!supabase || !session?.user || !backupKey.startsWith(backupPrefix))throw new Error("Check your Hub sign-in before saving.");
+      if(quoteNewClientOpen)throw new Error("Finish adding the new client or close the client form first.");
+      const problem = !quoteForm.client_id ? "Choose a client before saving the quote." : sourceError(quoteItems) || validateChargeSettings(quoteForm.notes);
+      if(problem)throw new Error(problem);
+      setSavingQuote(true);
     const headerPayload = {
       client_id: quoteForm.client_id,
       salesperson_user_id:
@@ -8967,61 +9023,10 @@ export default function Home() {
       adjustment_amount: quoteEditorTotals.adjustment + quoteEditorTotals.tax,
       updated_at: new Date().toISOString(),
     };
-
-    let quoteId = selectedQuote?.id || "";
-    let savedQuote: Quote | null = selectedQuote;
-
-    if (!selectedQuote) {
-      const { data, error } = await supabase
-        .from("quotes")
-        .insert(headerPayload)
-        .select(quoteColumns)
-        .single();
-
-      if (error) {
-        setMessage(`Could not create quote: ${error.message}`);
-        setSavingQuote(false);
-        return;
-      }
-
-      savedQuote = data as Quote;
-      quoteId = savedQuote.id;
-      setSelectedQuote(savedQuote);
-    } else {
-      const { data, error } = await supabase
-        .from("quotes")
-        .update(headerPayload)
-        .eq("id", selectedQuote.id)
-        .select(quoteColumns)
-        .single();
-
-      if (error) {
-        setMessage(`Could not save quote: ${error.message}`);
-        setSavingQuote(false);
-        return;
-      }
-
-      savedQuote = data as Quote;
-      setSelectedQuote(savedQuote);
-    }
-
-    const { error: deleteError } = await supabase
-      .from("quote_items")
-      .delete()
-      .eq("quote_id", quoteId);
-
-    if (deleteError) {
-      setMessage(
-        `Quote saved, but line items could not refresh: ${deleteError.message}`
-      );
-      setSavingQuote(false);
-      return;
-    }
-
     const itemPayloads = quoteItems
       .filter(
         (item) =>
-          item.manufacturer_id ||
+          item.inventory_item_id || item.finish.trim() || item.fabric_name.trim() || item.grade.trim() || item.additional_details.trim() || item.image_url.trim() || numberOrZero(item.unit_price) !== 0 || item.com_ship_to || item.manufacturer_id ||
           item.sku.trim() ||
           item.description.trim() ||
           numberOrZero(item.msrp_at_grade) > 0
@@ -9029,7 +9034,7 @@ export default function Home() {
       .map((item, index) => ({
         item_type: item.inventory_item_id ? "Stock Item" : item.item_type || "Special Order",
         com_ship_to: item.item_type === "COM Fabric" ? item.com_ship_to || null : null,
-        quote_id: quoteId,
+
         inventory_item_id: item.inventory_item_id || null,
         manufacturer_id: item.manufacturer_id || null,
         sort_order: index,
@@ -9057,52 +9062,32 @@ export default function Home() {
         commissionable: productCommissionable(item),
         updated_at: new Date().toISOString(),
       }));
-
-    if (itemPayloads.length > 0) {
-      const { data: savedItems, error: itemError } = await supabase
-        .from("quote_items")
-        .insert(itemPayloads)
-        .select(quoteItemColumns);
-
-      if (itemError) {
-        setMessage(
-          `Quote header saved, but line items failed: ${itemError.message}`
-        );
-        setSavingQuote(false);
-        return;
-      }
-
-      // Keep the editor aligned with the rows that were just inserted.
-      // This is important because saving replaces the quote-item rows; stale
-      // IDs can otherwise break the later quote-to-sale conversion.
-      setQuoteItems(
-        ((savedItems || []) as Array<Omit<QuoteItem, "local_id">>)
-          .sort((a, b) => a.sort_order - b.sort_order)
-          .map((item) => ({
-            ...item,
-            local_id: item.id || newLocalId(),
-            manufacturer_id: item.manufacturer_id || "",
-            quantity: String(Math.max(1, numberOrZero(item.quantity))),
-            image_url: item.image_url || "",
-            sku: item.sku || "",
-            description: item.description || "",
-            finish: item.finish || "",
-            fabric_name: item.fabric_name || "",
-            grade: item.grade || "",
-            additional_details: item.additional_details || "",
-          }))
-      );
+      const {data,error}=await supabase.rpc("dp_save_quote_v1",{
+        p_id:selectedQuote?.id || draftId,p_header:headerPayload,p_lines:itemPayloads,
+        p_version:selectedQuote?.updated_at ?? null,p_new:!selectedQuote
+      }).abortSignal(AbortSignal.timeout(45000));
+      if(error)throw error;
+      const saved=data as {quote:Quote;items:QuoteItem[]};
+      if(!saved?.quote?.id || saved.items?.length!==itemPayloads.length)throw new Error("Incomplete response. Check Quotes before trying again.");
+      const lines:QuoteItem[]=saved.items.map(item=>({
+        ...item,local_id:item.id || newLocalId(),manufacturer_id:item.manufacturer_id || "",
+        quantity:String(item.quantity),image_url:item.image_url || "",sku:item.sku || "",
+        description:item.description || "",finish:item.finish || "",fabric_name:item.fabric_name || "",
+        grade:item.grade || "",additional_details:item.additional_details || ""
+      }));
+      if(!lines.length)lines.push(blankQuoteItem(0));
+      setSelectedQuote(saved.quote);setQuoteItems(lines);
+      setQuoteSavedSnapshot(JSON.stringify({form:quoteForm,items:lines}));
+      setQuoteNotice("Saved quote #"+saved.quote.quote_number+".");
+      try {localStorage.removeItem(backupKey);}catch{}
+      void loadQuotes().catch(()=>setMessage("Quote saved. Reopen Quotes to refresh the list."));
+    }catch(err){
+      setQuoteNotice("Save not confirmed. "+((err as {message?:string})?.message || "Check your connection and retry.")+" Your entries are still here.");
+    }finally{
+      quoteSavingRef.current=false;setSavingQuote(false);
     }
-
-    await loadQuotes();
-    if (savedQuote) await openQuote(savedQuote);
-    setSavingQuote(false);
-    setMessage(
-      `Quote #${savedQuote?.quote_number || ""} saved as ${
-        savedQuote?.status || "Draft"
-      }.`
-    );
   }
+
 
   async function splitCurrentQuote() {
     if (!supabase || !selectedQuote || quoteSplitBusy) return;
@@ -22561,6 +22546,13 @@ export default function Home() {
                   + New Quote
                 </button>
               </div>
+              {recoveries.filter(b=>backupPrefix && b.key.startsWith(backupPrefix)).map(b=>
+                <div key={b.key} style={{background:"white",padding:12,display:"flex",alignItems:"center",gap:12,flexWrap:"wrap",marginBottom:8}}>
+                  <strong>Unsaved {b.quote?"#"+b.quote.quote_number:"draft"} · {b.form.client_id?clientNameById(b.form.client_id):"No client selected"}</strong>
+                  <span>{new Date(b.at).toLocaleString()} · This browser</span>
+                  <button className="modal-primary" onClick={()=>restoreQuoteBackup(b)}>Recover quote</button>
+                  <button className="modal-secondary" onClick={()=>{if(window.confirm("Permanently discard this local copy?")){localStorage.removeItem(b.key);setRecoveries(prev=>prev.filter(r=>r.key!==b.key));}}}>Discard</button>
+                </div>)}
 
               {quoteMergeOpen && (
                 <section className="client-list-panel" style={{padding:20,marginBottom:20}} aria-label="Merge quotes">
@@ -25012,7 +25004,7 @@ export default function Home() {
               </div>
 
               <div className="quote-header-actions">
-                {selectedQuote && (
+                {selectedQuote && !loadingLines && !linesFailed && (
                   <>
                     <button className="modal-secondary" disabled={savingQuote || convertingQuote || quoteSplitBusy || selectedQuote.approved || !canMergeQuote(selectedQuote)}
                       onClick={()=>{setQuoteSplitOpen(!quoteSplitOpen);setQuoteSplitIds([]);setQuoteSplitError("");}}>Split Quote</button>
@@ -25068,7 +25060,7 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="quote-editor-body" style={quoteSplitBusy?{pointerEvents:"none"}:undefined}>
+            <div className="quote-editor-body" inert={savingQuote || quoteSplitBusy || loadingLines || linesFailed} onChangeCapture={()=>setQuoteNotice("")}>
               {quoteSplitOpen && <section className="quote-card" aria-label="Split quote">
                 <h3>Move items to a separate quote</h3>
                 <p>Select whole item rows to move into a new draft for this client. Leave at least one item here. Freight, extra charges and manual tax stay on this quote; automatic tax and manufacturer charges recalculate on both.</p>
@@ -25953,7 +25945,11 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="quote-editor-footer">
+            <div className="quote-editor-footer" style={{position:"sticky",bottom:0,zIndex:5,alignItems:"center",flexWrap:"wrap"}}>
+              <div style={{flex:"1 1 230px",overflowWrap:"anywhere",fontSize:14}}>
+                <strong role="status" style={{color:quoteNotice.startsWith("Saved")?"#126748":"#962719"}}>{loadingLines?"Loading quote items…":quoteNotice}</strong>
+                {dirtyQuote && <div style={{color:backupFailed?"#962719":"#304e65"}}>{backupFailed?"Browser backup failed. Keep this window open.":"Unsaved in Hub · Recovery copy in this browser"}</div>}
+              </div>
               <button
                 className="modal-secondary"
                 onClick={closeQuoteEditor}
@@ -25964,8 +25960,8 @@ export default function Home() {
 
               <button
                 className="modal-primary quote-save-button"
-                onClick={saveQuote}
-                disabled={savingQuote || quoteSplitBusy}
+                type="button" onClick={saveQuote}
+                disabled={savingQuote || quoteSplitBusy || loadingLines || linesFailed || quoteNewClientSaving}
               >
                 {savingQuote
                   ? "Saving..."
